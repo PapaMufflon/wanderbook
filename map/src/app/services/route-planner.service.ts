@@ -8,7 +8,8 @@ export const ROUTE_MIN_ZOOM = 12;
 const ROUTE_DEBOUNCE_MS = 200;
 
 interface PlannerWaypoint extends Waypoint {
-  nodeId: number;
+  /** Cleared while dragging so routing re-snaps to the pointer position. */
+  nodeId?: number;
 }
 
 interface PlannerSnapshot {
@@ -239,9 +240,13 @@ export class RoutePlannerService {
       return;
     }
 
-    const nextWaypoints = current.map((waypoint) =>
-      waypoint.id === id ? { ...waypoint, lat, lng } : waypoint,
-    );
+    const nextWaypoints = current.map((waypoint) => {
+      if (waypoint.id !== id) {
+        return waypoint;
+      }
+
+      return { id: waypoint.id, lat, lng };
+    });
 
     this.scheduleDebouncedRouting(nextWaypoints);
   }
@@ -251,6 +256,8 @@ export class RoutePlannerService {
       return;
     }
 
+    this.pushUndoSnapshot();
+
     const snap = this.trailGraph.snap(lat, lng);
     const nextWaypoints = this.waypoints().map((waypoint) => {
       if (waypoint.id !== id) {
@@ -258,11 +265,11 @@ export class RoutePlannerService {
       }
 
       if (!snap) {
-        return { ...waypoint, lat, lng };
+        return { id: waypoint.id, lat, lng };
       }
 
       return {
-        ...waypoint,
+        id: waypoint.id,
         lat: snap.lat,
         lng: snap.lng,
         nodeId: snap.nodeId,

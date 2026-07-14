@@ -1,0 +1,132 @@
+<section class="route-info-panel" aria-label="Route details">
+  <header class="route-info-panel__header">
+    <div class="route-info-panel__title-wrap">
+      @if (editingName()) {
+        <input
+          #nameInput
+          class="route-info-panel__title-input"
+          type="text"
+          [value]="draftName()"
+          (input)="onDraftNameInput($event)"
+          (keydown)="onNameKeydown($event)"
+          (blur)="commitNameEdit()"
+          aria-label="Route name"
+        />
+      } @else {
+        <button
+          type="button"
+          class="route-info-panel__title"
+          title="Rename route"
+          (click)="startNameEdit()"
+        >
+          {{ route().name }}
+        </button>
+      }
+      @if (renameError()) {
+        <p class="route-info-panel__rename-error">{{ renameError() }}</p>
+      }
+      <p class="route-info-panel__meta">{{ formatDistanceKm(totalKm()) }}</p>
+    </div>
+    <button
+      type="button"
+      class="route-info-panel__close"
+      aria-label="Close route details"
+      (click)="closePanel()"
+    >
+      ×
+    </button>
+  </header>
+
+  <div class="route-info-panel__chart-wrap" #chartContainer>
+    @if (loading()) {
+      <div class="route-info-panel__status route-info-panel__status--loading">
+        <span class="route-info-panel__spinner" aria-hidden="true"></span>
+        <span>Loading elevation profile…</span>
+      </div>
+    } @else if (error()) {
+      <p class="route-info-panel__status route-info-panel__status--error">{{ error() }}</p>
+    } @else if (chartPoints().length < 2) {
+      <p class="route-info-panel__status">Not enough route data for a profile.</p>
+    } @else {
+      <svg
+        #chartSvg
+        class="route-info-panel__chart"
+        [attr.viewBox]="'0 0 ' + chartLayout().width + ' ' + chartLayout().height"
+        role="img"
+        [attr.aria-label]="chartAriaLabel()"
+      >
+        @for (tick of yTicks(); track tick.value) {
+          <line
+            class="route-info-panel__grid-line"
+            [attr.x1]="chartLayout().padding.left"
+            [attr.x2]="chartLayout().width - chartLayout().padding.right"
+            [attr.y1]="tick.position"
+            [attr.y2]="tick.position"
+          />
+          <text
+            class="route-info-panel__axis-label route-info-panel__axis-label--y"
+            [attr.x]="chartLayout().padding.left - 6"
+            [attr.y]="tick.position"
+          >
+            {{ tick.label }}
+          </text>
+        }
+
+        @for (tick of xTicks(); track tick.value) {
+          <text
+            class="route-info-panel__axis-label route-info-panel__axis-label--x"
+            [attr.x]="tick.position"
+            [attr.y]="chartLayout().height - 6"
+          >
+            {{ tick.label }}
+          </text>
+        }
+
+        @for (tick of hutDistanceLabels(); track tick.value + tick.label) {
+          <text
+            class="route-info-panel__axis-label route-info-panel__axis-label--x route-info-panel__axis-label--hut"
+            [attr.x]="tick.position"
+            [attr.y]="chartLayout().height - 6"
+          >
+            {{ tick.label }}
+          </text>
+        }
+
+        <polygon class="route-info-panel__area" [attr.points]="chartArea()" />
+        <polyline class="route-info-panel__line" [attr.points]="chartLine()" />
+
+        @for (point of markerPoints(); track point.marker.id + point.marker.kind) {
+          <line
+            class="route-info-panel__marker-guide"
+            [class.route-info-panel__marker-guide--waypoint]="point.marker.kind === 'waypoint'"
+            [class.route-info-panel__marker-guide--hut]="point.marker.kind === 'hut'"
+            [attr.x1]="point.x"
+            [attr.x2]="point.x"
+            [attr.y1]="point.y"
+            [attr.y2]="point.axisY"
+          />
+          <circle
+            class="route-info-panel__marker"
+            [class.route-info-panel__marker--waypoint]="point.marker.kind === 'waypoint'"
+            [class.route-info-panel__marker--hut]="point.marker.kind === 'hut'"
+            [attr.cx]="point.x"
+            [attr.cy]="point.y"
+            r="4"
+          />
+        }
+      </svg>
+
+      <div class="route-info-panel__marker-labels" aria-hidden="true">
+        @for (label of markerLabels(); track label.id) {
+          <span
+            class="route-info-panel__marker-label route-info-panel__marker-label--hut"
+            [style.left.%]="label.leftPct"
+            [style.top.%]="label.topPct"
+          >
+            {{ label.label }}
+          </span>
+        }
+      </div>
+    }
+  </div>
+</section>

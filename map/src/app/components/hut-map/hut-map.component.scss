@@ -73,6 +73,23 @@
   color: #7a8b97;
 }
 
+.hut-sidebar__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0.55rem 0 0;
+  font-size: 0.75rem;
+  color: #3d5160;
+  cursor: pointer;
+  user-select: none;
+}
+
+.hut-sidebar__toggle-input {
+  margin: 0;
+  accent-color: #3d9fd9;
+  cursor: pointer;
+}
+
 .planner-toolbar {
   padding: 0.75rem 1rem;
   border-bottom: 1px solid #d8e0e6;
@@ -367,6 +384,14 @@
   transform: translateX(-50%);
 }
 
+.route-info-panel-overlay {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 980;
+}
+
 .route-fab {
   position: absolute;
   right: 1rem;
@@ -381,6 +406,10 @@
   font-weight: 600;
   color: #fff;
   cursor: pointer;
+}
+
+.route-fab--panel-open {
+  bottom: min(28vh, 14rem);
 }
 
 .route-fab:disabled {

@@ -5,6 +5,7 @@ import {
   HostListener,
   OnDestroy,
   ViewChild,
+  computed,
   effect,
   inject,
   signal,
@@ -25,6 +26,7 @@ import {
   TrailGeoJsonFeature,
 } from '../../models/trail.model';
 import { RoutePlannerService, ROUTE_MIN_ZOOM } from '../../services/route-planner.service';
+import { ElevationService } from '../../services/elevation.service';
 import { MeasureService } from '../../services/measure.service';
 import { SavedRoutesService } from '../../services/saved-routes.service';
 import { TrailGraphService } from '../../services/trail-graph.service';
@@ -32,18 +34,82 @@ import { OverpassRoadsService } from '../../services/overpass-roads.service';
 import { MapBounds } from '../../models/road.model';
 import { midpoint } from '../../utils/geo.utils';
 import { getRouteSegmentColor, SAC_COLORS } from '../../utils/sac-colors';
+import { MapProgressOverlayComponent } from '../map-progress-overlay/map-progress-overlay.component';
+import { RouteInfoPanelComponent } from '../route-info-panel/route-info-panel.component';
+import { API_BASE } from '../../api-base';
 import { createHutMarkerIcon } from './hut-marker.icon';
 
 const EASTERN_ALPS_CENTER: L.LatLngExpression = [47.3, 12.8];
+/** west,south,east,north — matches Overpass fetch bbox */
+const EASTERN_ALPS_BBOX = '9.5,45.5,16.5,48.5';
 const DEFAULT_ZOOM = 8;
 const TRAIL_MIN_ZOOM = 11;
 const TRAIL_MAX_FEATURES = 8000;
+const TRAIL_FETCH_PAD = 0.25;
+const TRAIL_FETCH_DEBOUNCE_MS = 350;
 const ROUTE_BOUNDS_PADDING = 0.15;
 const ROAD_OVERLAY_COLOR = '#94a3b8';
 const MEASURE_COLOR = '#111827';
 const SAVED_ROUTE_COLORS = ['#2563eb', '#059669', '#d97706', '#7c3aed', '#db2777'];
 const ROUTE_LINE_WEIGHT = 6;
 const ROUTE_LINE_WEIGHT_SELECTED = 8;
+/** Very low zoom (≤6) — chunky enough to spot routes region-wide. */
+const ROUTE_LINE_WEIGHT_FAR = 20;
+const ROUTE_LINE_WEIGHT_FAR_SELECTED = 22;
+/** Default overview (~z8). */
+const ROUTE_LINE_WEIGHT_OVERVIEW = 16;
+const ROUTE_LINE_WEIGHT_OVERVIEW_SELECTED = 18;
+const ROUTE_WEIGHT_ZOOM_FAR = 6;
+const ROUTE_WEIGHT_ZOOM_OVERVIEW = 8;
+const ROUTE_WEIGHT_ZOOM_DETAIL = 14;
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+/** Thicker strokes when zoomed out; current weights from z14+. */
+function routeLineWeight(zoom: number, selected: boolean): number {
+  const far = selected ? ROUTE_LINE_WEIGHT_FAR_SELECTED : ROUTE_LINE_WEIGHT_FAR;
+  const overview = selected ? ROUTE_LINE_WEIGHT_OVERVIEW_SELECTED : ROUTE_LINE_WEIGHT_OVERVIEW;
+  const detail = selected ? ROUTE_LINE_WEIGHT_SELECTED : ROUTE_LINE_WEIGHT;
+
+  if (zoom <= ROUTE_WEIGHT_ZOOM_FAR) {
+    return far;
+  }
+  if (zoom <= ROUTE_WEIGHT_ZOOM_OVERVIEW) {
+    const t =
+      (zoom - ROUTE_WEIGHT_ZOOM_FAR) / (ROUTE_WEIGHT_ZOOM_OVERVIEW - ROUTE_WEIGHT_ZOOM_FAR);
+    return lerp(far, overview, t);
+  }
+  if (zoom >= ROUTE_WEIGHT_ZOOM_DETAIL) {
+    return detail;
+  }
+
+  const t =
+    (zoom - ROUTE_WEIGHT_ZOOM_OVERVIEW) / (ROUTE_WEIGHT_ZOOM_DETAIL - ROUTE_WEIGHT_ZOOM_OVERVIEW);
+  return lerp(overview, detail, t);
+}
+
+/** Unselected routes get more opacity when zoomed out so thick strokes don't wash out. */
+function routeLineOpacity(zoom: number, selected: boolean): number {
+  if (selected) {
+    return 0.95;
+  }
+  if (zoom <= ROUTE_WEIGHT_ZOOM_FAR) {
+    return 0.9;
+  }
+  if (zoom >= ROUTE_WEIGHT_ZOOM_DETAIL) {
+    return 0.55;
+  }
+  if (zoom <= ROUTE_WEIGHT_ZOOM_OVERVIEW) {
+    const t =
+      (zoom - ROUTE_WEIGHT_ZOOM_FAR) / (ROUTE_WEIGHT_ZOOM_OVERVIEW - ROUTE_WEIGHT_ZOOM_FAR);
+    return lerp(0.9, 0.8, t);
+  }
+  const t =
+    (zoom - ROUTE_WEIGHT_ZOOM_OVERVIEW) / (ROUTE_WEIGHT_ZOOM_DETAIL - ROUTE_WEIGHT_ZOOM_OVERVIEW);
+  return lerp(0.8, 0.55, t);
+}
 
 interface IndexedTrail {
   feature: TrailGeoJsonFeature;
@@ -71,9 +137,14 @@ interface MeasureLabelPosition {
   pinned: boolean;
 }
 
+interface MapProgressState {
+  message: string;
+  progress: number | null;
+}
+
 @Component({
   selector: 'app-hut-map',
-  imports: [FormsModule],
+  imports: [FormsModule, RouteInfoPanelComponent, MapProgressOverlayComponent],
   templateUrl: './hut-map.component.html',
   styleUrl: './hut-map.component.scss',
 })
@@ -86,17 +157,71 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
   protected readonly savedRoutes = inject(SavedRoutesService);
   protected readonly trailGraph = inject(TrailGraphService);
   protected readonly overpassRoads = inject(OverpassRoadsService);
+  protected readonly elevationService = inject(ElevationService);
   private readonly ngZone = inject(NgZone);
 
+  protected huts: Hut[] = [];
   protected hutCount = 0;
   protected trailCount = 0;
   protected loadError: string | null = null;
-  protected loading = true;
+  protected readonly loading = signal(true);
+  protected readonly showHuts = signal(true);
+  protected readonly routeActionLoading = signal(false);
   protected routeName = '';
   protected contextMenu = signal<MapContextMenu | null>(null);
   protected waypointContextMenu = signal<WaypointContextMenu | null>(null);
   protected measureLabels = signal<MeasureLabelPosition[]>([]);
   protected mapNotice = signal<string | null>(null);
+
+  protected readonly mapProgress = computed((): MapProgressState | null => {
+    if (this.loading()) {
+      return { message: 'Loading huts & trails…', progress: null };
+    }
+
+    if (this.trailGraph.building()) {
+      return { message: 'Building trail graph…', progress: null };
+    }
+
+    if (this.planner.preparing()) {
+      return {
+        message: this.planner.isEditing()
+          ? 'Preparing route for editing…'
+          : 'Preparing new route…',
+        progress: null,
+      };
+    }
+
+    if (this.overpassRoads.loading()) {
+      return { message: 'Downloading local roads…', progress: null };
+    }
+
+    if (this.trailGraph.extending()) {
+      return { message: 'Merging roads into route graph…', progress: null };
+    }
+
+    if (this.routeActionLoading()) {
+      return { message: this.routeActionMessage(), progress: null };
+    }
+
+    const elevationProgress = this.elevationService.fetchProgress();
+    if (elevationProgress != null && this.selectedRoute() && !this.planner.planning()) {
+      return {
+        message: `Loading elevation profile (${elevationProgress}%)…`,
+        progress: elevationProgress / 100,
+      };
+    }
+
+    return null;
+  });
+
+  private readonly routeActionMessage = computed(() => {
+    if (this.pendingRouteAction() === 'edit') {
+      return 'Opening route editor…';
+    }
+    return 'Starting route…';
+  });
+
+  private readonly pendingRouteAction = signal<'edit' | 'plan' | null>(null);
 
   protected readonly legendItems = [
     { label: 'T1–T2', color: SAC_COLORS.T1 },
@@ -110,10 +235,16 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
   private trailPaneName = 'sacTrails';
   private roadPaneName = 'roadOverlay';
   private routePaneName = 'routeOverlay';
+  /** Above hut markers (600) so endpoint waypoints on huts stay draggable. */
+  private waypointPaneName = 'waypointOverlay';
   private trailRenderer?: L.Renderer;
   private trailLayer?: L.GeoJSON;
   private roadLayer?: L.GeoJSON;
   private trailIndex: IndexedTrail[] = [];
+  private loadedTrailIds = new Set<string>();
+  private trailsBuilt = false;
+  private trailFetchTimer: ReturnType<typeof setTimeout> | null = null;
+  private trailFetchInFlight = false;
   private draftRouteLayer?: L.LayerGroup;
   private draftMarkersLayer?: L.LayerGroup;
   private savedRouteLayer?: L.LayerGroup;
@@ -123,6 +254,8 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
   private draftWaypointMarkers = new Map<string, L.Marker>();
   private onMapMove = (): void => {
     this.refreshVisibleTrails();
+    this.scheduleTrailFetch();
+    this.syncSavedRouteLayers();
     this.updateMeasureLabelPositions();
   };
   private onMapMouseMove = (event: L.LeafletMouseEvent): void => {
@@ -190,6 +323,10 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    if (this.trailFetchTimer != null) {
+      clearTimeout(this.trailFetchTimer);
+      this.trailFetchTimer = null;
+    }
     this.map?.off('moveend', this.onMapMove);
     this.map?.off('zoomend', this.onMapMove);
     this.map?.off('mousemove', this.onMapMouseMove);
@@ -229,6 +366,12 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
     if (this.waypointContextMenu()) {
       this.closeWaypointContextMenu();
     }
+  }
+
+  protected onShowHutsChange(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    this.showHuts.set(input.checked);
+    this.syncHutLayerVisibility();
   }
 
   @HostListener('window:keydown', ['$event'])
@@ -281,9 +424,8 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
       return;
     }
 
-    const ok = await this.planner.preparePlanning(
-      this.getRoutingBounds(),
-      this.map.getZoom(),
+    const ok = await this.runRouteAction('plan', () =>
+      this.planner.preparePlanning(this.getRoutingBounds(), this.map!.getZoom()),
     );
     if (!ok) {
       this.showMapNotice(this.planner.statusMessage() ?? 'Could not start routing.');
@@ -310,11 +452,13 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
       return;
     }
 
-    const ok = await this.planner.preparePlanningAt(
-      lat,
-      lng,
-      this.getRoutingBounds(),
-      this.map.getZoom(),
+    const ok = await this.runRouteAction('plan', () =>
+      this.planner.preparePlanningAt(
+        lat,
+        lng,
+        this.getRoutingBounds(),
+        this.map!.getZoom(),
+      ),
     );
     if (!ok) {
       this.showMapNotice(this.planner.statusMessage() ?? 'Could not start route here.');
@@ -364,6 +508,7 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
 
   protected isRouteActionDisabled(): boolean {
     return (
+      this.routeActionLoading() ||
       this.trailGraph.building() ||
       !this.trailGraph.ready() ||
       this.planner.preparing() ||
@@ -386,13 +531,29 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
     this.flyToRoute(route);
 
     const bounds = this.getRouteBounds(route);
-    const ok = await this.planner.prepareEditPlanning(
-      route,
-      bounds,
-      Math.max(this.map.getZoom(), ROUTE_MIN_ZOOM),
+    const ok = await this.runRouteAction('edit', () =>
+      this.planner.prepareEditPlanning(
+        route,
+        bounds,
+        Math.max(this.map!.getZoom(), ROUTE_MIN_ZOOM),
+      ),
     );
     if (!ok) {
       this.showMapNotice(this.planner.statusMessage() ?? 'Could not start editing route.');
+    }
+  }
+
+  private async runRouteAction(
+    action: 'edit' | 'plan',
+    task: () => Promise<boolean>,
+  ): Promise<boolean> {
+    this.pendingRouteAction.set(action);
+    this.routeActionLoading.set(true);
+    try {
+      return await task();
+    } finally {
+      this.routeActionLoading.set(false);
+      this.pendingRouteAction.set(null);
     }
   }
 
@@ -425,9 +586,10 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
       return;
     }
 
-    this.savedRoutes.updateRoute(route);
-    this.savedRoutes.selectRoute(route.id);
-    this.planner.completeSave();
+    void this.savedRoutes.updateRoute(route).then(() => {
+      this.savedRoutes.selectRoute(route.id);
+      this.planner.completeSave();
+    });
   }
 
   protected saveRoute(): void {
@@ -436,10 +598,11 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
       return;
     }
 
-    this.savedRoutes.saveRoute(route);
-    this.savedRoutes.selectRoute(route.id);
-    this.routeName = '';
-    this.planner.completeSave();
+    void this.savedRoutes.saveRoute(route).then(() => {
+      this.savedRoutes.selectRoute(route.id);
+      this.routeName = '';
+      this.planner.completeSave();
+    });
   }
 
   protected cancelSaveDialog(): void {
@@ -461,11 +624,23 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
 
   protected deleteRoute(event: MouseEvent, routeId: string): void {
     event.stopPropagation();
-    this.savedRoutes.deleteRoute(routeId);
+    void this.savedRoutes.deleteRoute(routeId);
   }
 
   protected getRouteColor(index: number): string {
     return SAVED_ROUTE_COLORS[index % SAVED_ROUTE_COLORS.length];
+  }
+
+  protected selectedRoute(): SavedRoute | null {
+    const selectedId = this.savedRoutes.selectedRouteId();
+    if (!selectedId) {
+      return null;
+    }
+    return this.savedRoutes.routes().find((route) => route.id === selectedId) ?? null;
+  }
+
+  protected closeRouteInfo(): void {
+    this.savedRoutes.selectRoute(null);
   }
 
   private initMap(): void {
@@ -497,6 +672,12 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
     const routePane = this.map.getPane(this.routePaneName);
     if (routePane) {
       routePane.style.zIndex = '450';
+    }
+
+    this.map.createPane(this.waypointPaneName);
+    const waypointPane = this.map.getPane(this.waypointPaneName);
+    if (waypointPane) {
+      waypointPane.style.zIndex = '650';
     }
 
     this.trailRenderer = L.canvas({ padding: 0.5, pane: this.trailPaneName });
@@ -538,9 +719,9 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
     }).addTo(this.map);
 
     this.draftRouteLayer = L.layerGroup([], { pane: this.routePaneName }).addTo(this.map);
-    this.draftMarkersLayer = L.layerGroup([], { pane: this.routePaneName }).addTo(this.map);
     this.savedRouteLayer = L.layerGroup([], { pane: this.routePaneName }).addTo(this.map);
     this.measureLayer = L.layerGroup([], { pane: this.routePaneName }).addTo(this.map);
+    this.draftMarkersLayer = L.layerGroup([], { pane: this.waypointPaneName }).addTo(this.map);
 
     this.clusterGroup = L.markerClusterGroup({
       maxClusterRadius: 50,
@@ -577,18 +758,22 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
   }
 
   private async loadData(): Promise<void> {
-    this.loading = true;
+    this.loading.set(true);
     this.loadError = null;
 
     try {
+      const shouldLoadTrails = (this.map?.getZoom() ?? 0) >= TRAIL_MIN_ZOOM;
       const [hutResult, trailResult] = await Promise.allSettled([
-        this.fetchHuts(),
-        this.fetchTrails(),
+        this.fetchHuts(EASTERN_ALPS_BBOX),
+        shouldLoadTrails
+          ? this.fetchTrailsForMapBounds()
+          : Promise.resolve({ features: [] as TrailGeoJsonFeature[] }),
       ]);
 
       const errors: string[] = [];
 
       if (hutResult.status === 'fulfilled') {
+        this.huts = hutResult.value;
         this.renderHuts(hutResult.value);
         this.hutCount = hutResult.value.length;
       } else {
@@ -600,23 +785,25 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
         );
       }
 
-      if (trailResult.status === 'fulfilled') {
-        this.trailIndex = trailResult.value.indexed;
-        this.trailCount = trailResult.value.indexed.length;
-        this.refreshVisibleTrails();
-        this.trailGraph.build(
-          trailResult.value.features.map((feature) => ({
-            geometry: feature.geometry,
-            sacScale: feature.properties.sacScale ?? 'unknown',
-          })),
-        );
-      } else {
-        this.trailCount = 0;
-        errors.push(
-          trailResult.reason instanceof Error
-            ? trailResult.reason.message
-            : 'Failed to load trails',
-        );
+      if (shouldLoadTrails) {
+        if (trailResult.status === 'fulfilled') {
+          this.mergeTrails(trailResult.value.features);
+          this.refreshVisibleTrails();
+          this.trailGraph.build(
+            trailResult.value.features.map((feature) => ({
+              geometry: feature.geometry,
+              sacScale: feature.properties.sacScale ?? 'unknown',
+            })),
+          );
+          this.trailsBuilt = true;
+        } else {
+          this.trailCount = 0;
+          errors.push(
+            trailResult.reason instanceof Error
+              ? trailResult.reason.message
+              : 'Failed to load trails',
+          );
+        }
       }
 
       if (errors.length === 2) {
@@ -625,12 +812,91 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
         this.loadError = errors[0];
       }
     } finally {
-      this.loading = false;
+      this.loading.set(false);
     }
   }
 
-  private async fetchHuts(): Promise<Hut[]> {
-    const response = await fetch('/huts.geojson');
+  private scheduleTrailFetch(): void {
+    if (!this.map || this.map.getZoom() < TRAIL_MIN_ZOOM) {
+      return;
+    }
+
+    if (this.trailFetchTimer != null) {
+      clearTimeout(this.trailFetchTimer);
+    }
+
+    this.trailFetchTimer = setTimeout(() => {
+      this.trailFetchTimer = null;
+      void this.fetchAndExtendTrails();
+    }, TRAIL_FETCH_DEBOUNCE_MS);
+  }
+
+  private async fetchAndExtendTrails(): Promise<void> {
+    if (!this.map || this.trailFetchInFlight || this.map.getZoom() < TRAIL_MIN_ZOOM) {
+      return;
+    }
+
+    this.trailFetchInFlight = true;
+    try {
+      const { features } = await this.fetchTrailsForMapBounds();
+
+      if (!this.trailsBuilt) {
+        this.mergeTrails(features);
+        this.refreshVisibleTrails();
+        this.trailGraph.build(
+          features.map((feature) => ({
+            geometry: feature.geometry,
+            sacScale: feature.properties.sacScale ?? 'unknown',
+          })),
+        );
+        this.trailsBuilt = true;
+        return;
+      }
+
+      const newFeatures = features.filter(
+        (feature) => !this.loadedTrailIds.has(feature.properties.osmId),
+      );
+      if (newFeatures.length === 0) {
+        this.refreshVisibleTrails();
+        return;
+      }
+
+      this.mergeTrails(newFeatures);
+      this.refreshVisibleTrails();
+      await this.trailGraph.extend(
+        newFeatures.map((feature) => ({
+          geometry: feature.geometry,
+          sacScale: feature.properties.sacScale ?? 'unknown',
+        })),
+      );
+    } catch {
+      // Soft-fail: keep existing trails/graph if a pan fetch fails or hits the cap.
+    } finally {
+      this.trailFetchInFlight = false;
+    }
+  }
+
+  private mergeTrails(features: TrailGeoJsonFeature[]): void {
+    for (const feature of features) {
+      const osmId = feature.properties.osmId;
+      if (!osmId || this.loadedTrailIds.has(osmId)) {
+        continue;
+      }
+      if (feature.geometry?.type !== 'LineString' || feature.geometry.coordinates.length < 2) {
+        continue;
+      }
+      const bounds = lineBounds(feature.geometry.coordinates);
+      if (!bounds) {
+        continue;
+      }
+      this.loadedTrailIds.add(osmId);
+      this.trailIndex.push({ feature, bounds });
+    }
+    this.trailCount = this.trailIndex.length;
+  }
+
+  private async fetchHuts(bbox: string): Promise<Hut[]> {
+    const response = await fetch(`${API_BASE}/huts?bbox=${encodeURIComponent(bbox)}`);
     if (!response.ok) {
       throw new Error(`Failed to load huts (${response.status})`);
     }
@@ -641,32 +907,45 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
       .filter((hut): hut is Hut => hut != null);
   }
 
-  private async fetchTrails(): Promise<{
-    indexed: IndexedTrail[];
+  private currentTrailBbox(): string | null {
+    if (!this.map) {
+      return null;
+    }
+
+    const bounds = this.map.getBounds().pad(TRAIL_FETCH_PAD);
+    const west = bounds.getWest();
+    const south = bounds.getSouth();
+    const east = bounds.getEast();
+    const north = bounds.getNorth();
+    return `${west},${south},${east},${north}`;
+  }
+
+  private async fetchTrailsForMapBounds(): Promise<{
     features: TrailGeoJsonFeature[];
   }> {
-    const response = await fetch('/trails.geojson');
+    const bbox = this.currentTrailBbox();
+    if (!bbox) {
+      return { features: [] };
+    }
+
+    const response = await fetch(`${API_BASE}/trails?bbox=${encodeURIComponent(bbox)}`);
     if (!response.ok) {
       throw new Error(`Failed to load trails (${response.status})`);
     }
 
-    const collection = (await response.json()) as TrailGeoJsonCollection;
-    const indexed: IndexedTrail[] = [];
+    const collection = (await response.json()) as TrailGeoJsonCollection & {
+      truncated?: boolean;
+    };
     const features: TrailGeoJsonFeature[] = [];
 
     for (const feature of collection.features) {
       if (feature.geometry?.type !== 'LineString' || feature.geometry.coordinates.length < 2) {
         continue;
       }
-      const bounds = lineBounds(feature.geometry.coordinates);
-      if (!bounds) {
-        continue;
-      }
-      indexed.push({ feature, bounds });
       features.push(feature);
     }
 
-    return { indexed, features };
+    return { features };
   }
 
   private featureToHut(
@@ -710,6 +989,22 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
     });
 
     this.clusterGroup.addLayers(markers);
+    this.syncHutLayerVisibility();
+  }
+
+  private syncHutLayerVisibility(): void {
+    if (!this.map || !this.clusterGroup) {
+      return;
+    }
+
+    const visible = this.showHuts();
+    const onMap = this.map.hasLayer(this.clusterGroup);
+
+    if (visible && !onMap) {
+      this.map.addLayer(this.clusterGroup);
+    } else if (!visible && onMap) {
+      this.map.removeLayer(this.clusterGroup);
+    }
   }
 
   private refreshVisibleTrails(): void {
@@ -751,6 +1046,7 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
     this.renderRouteSegments(this.draftRouteLayer, this.planner.segments(), {
       weight: ROUTE_LINE_WEIGHT,
       opacity: 0.95,
+      interactive: false,
     });
 
     if (this.draggingWaypointId) {
@@ -763,7 +1059,7 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
 
     waypoints.forEach((waypoint, index) => {
       const marker = L.marker([waypoint.lat, waypoint.lng], {
-        pane: this.routePaneName,
+        pane: this.waypointPaneName,
         draggable: this.planner.planning(),
         icon: this.createWaypointMarkerIcon(index + 1),
         zIndexOffset: 1000,
@@ -870,6 +1166,7 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
     this.savedRouteLayer.clearLayers();
     const selectedId = this.savedRoutes.selectedRouteId();
     const editingRouteId = this.planner.editingRouteId();
+    const zoom = this.map?.getZoom() ?? DEFAULT_ZOOM;
 
     this.savedRoutes.routes().forEach((route) => {
       if (route.id === editingRouteId) {
@@ -880,8 +1177,8 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
       const segments = this.getRouteSegments(route);
 
       this.renderRouteSegments(this.savedRouteLayer!, segments, {
-        weight: selected ? ROUTE_LINE_WEIGHT_SELECTED : ROUTE_LINE_WEIGHT,
-        opacity: selected ? 0.95 : 0.55,
+        weight: routeLineWeight(zoom, selected),
+        opacity: routeLineOpacity(zoom, selected),
         tooltip: route.name,
       });
     });
@@ -902,7 +1199,7 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
   private renderRouteSegments(
     layer: L.LayerGroup,
     segments: RouteSegment[],
-    options: { weight: number; opacity: number; tooltip?: string },
+    options: { weight: number; opacity: number; tooltip?: string; interactive?: boolean },
   ): void {
     for (const segment of segments) {
       if (segment.geometry.length < 2) {
@@ -916,6 +1213,7 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
         opacity: options.opacity,
         lineCap: 'round',
         lineJoin: 'round',
+        interactive: options.interactive !== false,
       });
 
       if (options.tooltip) {

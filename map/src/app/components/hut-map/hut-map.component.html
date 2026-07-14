@@ -2,7 +2,7 @@
   <aside class="hut-sidebar" aria-label="Map sidebar">
     <header class="hut-sidebar__header">
       <h1 class="hut-sidebar__title">Eastern Alps</h1>
-      @if (loading) {
+      @if (loading()) {
         <p class="hut-sidebar__status">Loading huts &amp; trails…</p>
       } @else if (loadError && hutCount === 0 && trailCount === 0) {
         <p class="hut-sidebar__status hut-sidebar__status--error">{{ loadError }}</p>
@@ -31,6 +31,15 @@
           }
         </ul>
         <p class="hut-sidebar__hint">Zoom in to see trails</p>
+        <label class="hut-sidebar__toggle">
+          <input
+            type="checkbox"
+            class="hut-sidebar__toggle-input"
+            [checked]="showHuts()"
+            (change)="onShowHutsChange($event)"
+          />
+          Show huts
+        </label>
       }
     </header>
 
@@ -207,6 +216,13 @@
       </div>
     }
 
+    @if (mapProgress(); as progress) {
+      <app-map-progress-overlay
+        [message]="progress.message"
+        [progress]="progress.progress"
+      />
+    }
+
     @if (mapNotice()) {
       <div class="map-notice" role="status">{{ mapNotice() }}</div>
     }
@@ -215,11 +231,23 @@
       <button
         type="button"
         class="route-fab"
+        [class.route-fab--panel-open]="selectedRoute() && !planner.planning()"
         [disabled]="isRouteActionDisabled()"
         (click)="startPlanning()"
       >
         New route
       </button>
+    }
+
+    @if (selectedRoute(); as route) {
+      @if (!planner.planning()) {
+        <app-route-info-panel
+          class="route-info-panel-overlay"
+          [route]="route"
+          [huts]="huts"
+          (closed)="closeRouteInfo()"
+        />
+      }
     }
 
     @if (planner.showNameDialog()) {

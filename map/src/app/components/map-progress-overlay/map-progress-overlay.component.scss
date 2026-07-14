@@ -1,0 +1,73 @@
+.map-progress-overlay {
+  position: absolute;
+  top: 0.75rem;
+  left: 50%;
+  z-index: 970;
+  width: min(22rem, calc(100% - 2rem));
+  padding: 0.65rem 0.85rem 0.75rem;
+  border-radius: 0.45rem;
+  background: rgb(255 255 255 / 96%);
+  box-shadow: 0 2px 12px rgb(0 0 0 / 18%);
+  transform: translateX(-50%);
+  backdrop-filter: blur(6px);
+}
+
+.map-progress-overlay__content {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.map-progress-overlay__spinner {
+  flex: 0 0 auto;
+  width: 1rem;
+  height: 1rem;
+  border: 2px solid #cbd5e1;
+  border-top-color: #2563eb;
+  border-radius: 50%;
+  animation: map-progress-spin 0.75s linear infinite;
+}
+
+.map-progress-overlay__message {
+  min-width: 0;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: #1a2b36;
+}
+
+.map-progress-overlay__bar {
+  position: relative;
+  height: 0.25rem;
+  margin-top: 0.55rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #e2e8f0;
+}
+
+.map-progress-overlay__bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #2563eb;
+}
+
+.map-progress-overlay__bar--indeterminate .map-progress-overlay__bar-fill {
+  width: 35%;
+  animation: map-progress-indeterminate 1.2s ease-in-out infinite;
+}
+
+@keyframes map-progress-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes map-progress-indeterminate {
+  0% {
+    transform: translateX(-120%);
+  }
+
+  100% {
+    transform: translateX(320%);
+  }
+}
