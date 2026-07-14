@@ -5,52 +5,54 @@
 }
 
 .hut-map-layout {
-  position: relative;
+  display: flex;
   width: 100%;
   height: 100%;
 }
 
-.hut-map-banner {
-  position: absolute;
-  z-index: 1000;
-  top: 0.75rem;
-  left: 0.75rem;
-  max-width: min(22rem, calc(100% - 4rem));
-  padding: 0.65rem 0.9rem;
-  border-radius: 0.35rem;
-  background: rgb(255 255 255 / 92%);
-  box-shadow: 0 1px 4px rgb(0 0 0 / 25%);
-  pointer-events: none;
+.hut-sidebar {
+  flex: 0 0 18rem;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: #f4f7f9;
+  border-right: 1px solid #d8e0e6;
+  box-shadow: 2px 0 8px rgb(0 0 0 / 6%);
 }
 
-.hut-map-banner__title {
+.hut-sidebar__header {
+  padding: 1.25rem 1rem 0.75rem;
+  border-bottom: 1px solid #d8e0e6;
+}
+
+.hut-sidebar__title {
   margin: 0;
-  font-size: 1rem;
+  font-size: 1.125rem;
   font-weight: 700;
   letter-spacing: 0.02em;
   color: #1a2b36;
 }
 
-.hut-map-banner__status {
-  margin: 0.2rem 0 0;
+.hut-sidebar__status {
+  margin: 0.25rem 0 0;
   font-size: 0.8125rem;
   color: #5c6f7d;
 }
 
-.hut-map-banner__status--error {
+.hut-sidebar__status--error {
   color: #a12828;
 }
 
-.hut-map-legend {
+.hut-sidebar__legend {
   display: flex;
   flex-wrap: wrap;
   gap: 0.35rem 0.75rem;
-  margin: 0.45rem 0 0;
+  margin: 0.5rem 0 0;
   padding: 0;
   list-style: none;
 }
 
-.hut-map-legend__item {
+.hut-sidebar__legend-item {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
@@ -58,22 +60,370 @@
   color: #3d5160;
 }
 
-.hut-map-legend__swatch {
+.hut-sidebar__legend-swatch {
   display: inline-block;
   width: 0.85rem;
   height: 0.2rem;
   border-radius: 1px;
 }
 
-.hut-map-banner__hint {
+.hut-sidebar__hint {
   margin: 0.35rem 0 0;
   font-size: 0.6875rem;
   color: #7a8b97;
 }
 
+.planner-toolbar {
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid #d8e0e6;
+  background: #e8f4fb;
+}
+
+.planner-toolbar__title {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #1a2b36;
+}
+
+.planner-toolbar__status {
+  margin: 0.35rem 0 0;
+  font-size: 0.75rem;
+  color: #3d5160;
+}
+
+.planner-toolbar__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.6rem;
+}
+
+.planner-toolbar__btn {
+  padding: 0.35rem 0.55rem;
+  border: 1px solid #c5d3dc;
+  border-radius: 0.25rem;
+  background: #fff;
+  font-size: 0.75rem;
+  color: #1a2b36;
+  cursor: pointer;
+}
+
+.planner-toolbar__btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.planner-toolbar__btn--primary {
+  border-color: #3d9fd9;
+  background: #3d9fd9;
+  color: #fff;
+}
+
+.saved-routes {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.saved-routes__header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 0.75rem 1rem 0.35rem;
+}
+
+.saved-routes__title {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #1a2b36;
+}
+
+.saved-routes__count {
+  margin: 0;
+  font-size: 0.75rem;
+  color: #5c6f7d;
+}
+
+.saved-routes__empty {
+  margin: 0;
+  padding: 0 1rem 1rem;
+  font-size: 0.8125rem;
+  color: #7a8b97;
+}
+
+.saved-routes__list {
+  flex: 1;
+  margin: 0;
+  padding: 0.25rem 0 0.5rem;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.saved-routes__list li {
+  display: flex;
+  align-items: stretch;
+  gap: 0.25rem;
+  padding-right: 0.5rem;
+}
+
+.saved-routes__item {
+  flex: 1;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  min-width: 0;
+  padding: 0.65rem 0.75rem;
+  border: none;
+  border-left: 3px solid transparent;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.saved-routes__item:hover {
+  background: #e8eef2;
+}
+
+.saved-routes__item--selected {
+  background: #dceaf4;
+  border-left-color: #3d9fd9;
+}
+
+.saved-routes__swatch {
+  flex: 0 0 0.75rem;
+  width: 0.75rem;
+  height: 0.75rem;
+  margin-top: 0.2rem;
+  border-radius: 50%;
+}
+
+.saved-routes__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.saved-routes__name {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: #1a2b36;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.saved-routes__meta {
+  margin-top: 0.1rem;
+  font-size: 0.6875rem;
+  color: #5c6f7d;
+}
+
+.saved-routes__delete {
+  flex: 0 0 auto;
+  align-self: center;
+  padding: 0.25rem 0.4rem;
+  border: none;
+  background: transparent;
+  font-size: 0.6875rem;
+  color: #a12828;
+  cursor: pointer;
+}
+
+.map-area {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
 .map-container {
   width: 100%;
   height: 100%;
+}
+
+.map-container--planning {
+  cursor: crosshair;
+}
+
+.map-container--measuring {
+  cursor: crosshair;
+}
+
+.measure-label {
+  position: absolute;
+  z-index: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 4.5rem;
+  padding: 0.3rem 0.55rem;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 28%);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.measure-label--pinned {
+  pointer-events: auto;
+}
+
+.measure-label__text {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #111827;
+  white-space: nowrap;
+}
+
+.measure-label__close {
+  position: absolute;
+  top: -0.45rem;
+  right: -0.45rem;
+  width: 1.1rem;
+  height: 1.1rem;
+  padding: 0;
+  border: 1px solid #d1d5db;
+  border-radius: 50%;
+  background: #fff;
+  font-size: 0.85rem;
+  line-height: 1;
+  color: #374151;
+  cursor: pointer;
+}
+
+.map-context-menu {
+  position: absolute;
+  z-index: 950;
+  min-width: 9rem;
+  padding: 0.25rem 0;
+  border-radius: 0.35rem;
+  background: #fff;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 22%);
+  transform: translate(0.35rem, 0.35rem);
+}
+
+.map-context-menu__item {
+  display: block;
+  width: 100%;
+  padding: 0.5rem 0.85rem;
+  border: none;
+  background: transparent;
+  text-align: left;
+  font-size: 0.8125rem;
+  color: #1a2b36;
+  cursor: pointer;
+}
+
+.map-context-menu__item:hover:not(:disabled) {
+  background: #e8eef2;
+}
+
+.map-context-menu__item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.map-notice {
+  position: absolute;
+  top: 0.75rem;
+  left: 50%;
+  z-index: 960;
+  max-width: min(22rem, calc(100% - 2rem));
+  padding: 0.55rem 0.85rem;
+  border-radius: 0.35rem;
+  background: rgb(255 255 255 / 95%);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 18%);
+  font-size: 0.8125rem;
+  color: #1a2b36;
+  transform: translateX(-50%);
+}
+
+.route-fab {
+  position: absolute;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 1000;
+  padding: 0.75rem 1rem;
+  border: none;
+  border-radius: 999px;
+  background: #1a2b36;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 25%);
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #fff;
+  cursor: pointer;
+}
+
+.route-fab:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.name-dialog-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgb(0 0 0 / 35%);
+}
+
+.name-dialog {
+  width: min(20rem, calc(100% - 2rem));
+  padding: 1rem;
+  border-radius: 0.35rem;
+  background: #fff;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 20%);
+}
+
+.name-dialog__title {
+  margin: 0;
+  font-size: 1rem;
+  color: #1a2b36;
+}
+
+.name-dialog__label {
+  display: block;
+  margin-top: 0.75rem;
+  font-size: 0.8125rem;
+  color: #3d5160;
+}
+
+.name-dialog__input {
+  width: 100%;
+  margin-top: 0.25rem;
+  padding: 0.45rem 0.55rem;
+  border: 1px solid #c5d3dc;
+  border-radius: 0.25rem;
+  font-size: 0.875rem;
+  box-sizing: border-box;
+}
+
+.name-dialog__actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.85rem;
+}
+
+.name-dialog__btn {
+  padding: 0.45rem 0.75rem;
+  border: 1px solid #c5d3dc;
+  border-radius: 0.25rem;
+  background: #fff;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.name-dialog__btn--primary {
+  border-color: #3d9fd9;
+  background: #3d9fd9;
+  color: #fff;
 }
 
 :host ::ng-deep .hut-marker-icon {
@@ -107,4 +457,18 @@
   margin-top: 0.1rem;
   color: #3d5160;
   font-size: 0.8125rem;
+}
+
+:host ::ng-deep .route-waypoint-label {
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  color: #fff;
+}
+
+:host ::ng-deep .route-waypoint-label::before {
+  display: none;
 }

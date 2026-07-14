@@ -1,33 +1,220 @@
 <div class="hut-map-layout">
-  <header class="hut-map-banner" aria-live="polite">
-    <h1 class="hut-map-banner__title">Eastern Alps</h1>
-    @if (loading) {
-      <p class="hut-map-banner__status">Loading huts &amp; trails…</p>
-    } @else if (loadError && hutCount === 0 && trailCount === 0) {
-      <p class="hut-map-banner__status hut-map-banner__status--error">{{ loadError }}</p>
-    } @else {
-      <p class="hut-map-banner__status">
-        {{ hutCount }} huts · {{ trailCount }} SAC trails
-      </p>
-      @if (loadError) {
-        <p class="hut-map-banner__status hut-map-banner__status--error">{{ loadError }}</p>
-      }
-      <ul class="hut-map-legend" aria-label="SAC trail colors">
-        @for (item of legendItems; track item.label) {
-          <li class="hut-map-legend__item">
-            <span class="hut-map-legend__swatch" [style.background]="item.color"></span>
-            {{ item.label }}
-          </li>
+  <aside class="hut-sidebar" aria-label="Map sidebar">
+    <header class="hut-sidebar__header">
+      <h1 class="hut-sidebar__title">Eastern Alps</h1>
+      @if (loading) {
+        <p class="hut-sidebar__status">Loading huts &amp; trails…</p>
+      } @else if (loadError && hutCount === 0 && trailCount === 0) {
+        <p class="hut-sidebar__status hut-sidebar__status--error">{{ loadError }}</p>
+      } @else {
+        <p class="hut-sidebar__status">
+          {{ hutCount }} huts · {{ trailCount }} SAC trails
+        </p>
+        @if (loadError) {
+          <p class="hut-sidebar__status hut-sidebar__status--error">{{ loadError }}</p>
         }
-      </ul>
-      <p class="hut-map-banner__hint">Zoom in to see trails</p>
-    }
-  </header>
+        @if (trailGraph.building()) {
+          <p class="hut-sidebar__status">Building trail graph…</p>
+        }
+        <ul class="hut-sidebar__legend" aria-label="SAC trail colors">
+          @for (item of legendItems; track item.label) {
+            <li class="hut-sidebar__legend-item">
+              <span class="hut-sidebar__legend-swatch" [style.background]="item.color"></span>
+              {{ item.label }}
+            </li>
+          }
+        </ul>
+        <p class="hut-sidebar__hint">Zoom in to see trails</p>
+      }
+    </header>
 
-  <div
-    #mapContainer
-    class="map-container"
-    role="application"
-    aria-label="Topographic map of Eastern Alps huts and SAC-rated trails"
-  ></div>
+    @if (planner.planning()) {
+      <section class="planner-toolbar" aria-label="Route planner controls">
+        <p class="planner-toolbar__title">Planning route</p>
+        @if (planner.statusMessage()) {
+          <p class="planner-toolbar__status">{{ planner.statusMessage() }}</p>
+        }
+        <div class="planner-toolbar__actions">
+          <button
+            type="button"
+            class="planner-toolbar__btn"
+            [disabled]="!planner.canUndo()"
+            (click)="planner.undo()"
+          >
+            Undo
+          </button>
+          <button
+            type="button"
+            class="planner-toolbar__btn"
+            [disabled]="!planner.canRedo()"
+            (click)="planner.redo()"
+          >
+            Redo
+          </button>
+          <button
+            type="button"
+            class="planner-toolbar__btn planner-toolbar__btn--primary"
+            [disabled]="planner.waypoints().length < 2"
+            (click)="finishPlanning()"
+          >
+            Finish
+          </button>
+          <button type="button" class="planner-toolbar__btn" (click)="cancelPlanning()">
+            Cancel
+          </button>
+        </div>
+      </section>
+    }
+
+    <section class="saved-routes" aria-label="Saved routes">
+      <header class="saved-routes__header">
+        <h2 class="saved-routes__title">Saved routes</h2>
+        <p class="saved-routes__count">{{ savedRoutes.routes().length }}</p>
+      </header>
+
+      @if (savedRoutes.routes().length === 0) {
+        <p class="saved-routes__empty">No saved routes yet.</p>
+      } @else {
+        <ul class="saved-routes__list">
+          @for (route of savedRoutes.routes(); track route.id; let i = $index) {
+            <li>
+              <button
+                type="button"
+                class="saved-routes__item"
+                [class.saved-routes__item--selected]="savedRoutes.selectedRouteId() === route.id"
+                [attr.aria-pressed]="savedRoutes.selectedRouteId() === route.id"
+                (click)="onRouteSelect(route)"
+              >
+                <span
+                  class="saved-routes__swatch"
+                  [style.background-color]="getRouteColor(i)"
+                  aria-hidden="true"
+                ></span>
+                <span class="saved-routes__text">
+                  <span class="saved-routes__name">{{ route.name }}</span>
+                  <span class="saved-routes__meta">
+                    {{ route.waypoints.length }} waypoints
+                  </span>
+                </span>
+              </button>
+              <button
+                type="button"
+                class="saved-routes__delete"
+                aria-label="Delete {{ route.name }}"
+                (click)="deleteRoute($event, route.id)"
+              >
+                Delete
+              </button>
+            </li>
+          }
+        </ul>
+      }
+    </section>
+  </aside>
+
+  <div class="map-area">
+    <div
+      #mapContainer
+      class="map-container"
+      [class.map-container--planning]="planner.planning()"
+      [class.map-container--measuring]="measure.isMeasuring()"
+      role="application"
+      aria-label="Topographic map of Eastern Alps huts and SAC-rated trails"
+    ></div>
+
+    @for (label of measureLabels(); track label.id) {
+      <div
+        class="measure-label"
+        [class.measure-label--pinned]="label.pinned"
+        [style.left.px]="label.x"
+        [style.top.px]="label.y"
+      >
+        @if (label.pinned) {
+          <button
+            type="button"
+            class="measure-label__close"
+            aria-label="Remove measurement"
+            (click)="removePinnedMeasure($event, label.id)"
+          >
+            ×
+          </button>
+        }
+        <span class="measure-label__text">{{ formatDistanceKm(label.distanceKm) }}</span>
+      </div>
+    }
+
+    @if (contextMenu(); as menu) {
+      <div
+        class="map-context-menu"
+        [style.left.px]="menu.x"
+        [style.top.px]="menu.y"
+        role="menu"
+        (click)="$event.stopPropagation()"
+      >
+        <button
+          type="button"
+          class="map-context-menu__item"
+          role="menuitem"
+          [disabled]="trailGraph.building() || !trailGraph.ready()"
+          (click)="startRouteFromMenu()"
+        >
+          Start route
+        </button>
+        <button
+          type="button"
+          class="map-context-menu__item"
+          role="menuitem"
+          (click)="startMeasureFromMenu()"
+        >
+          Start measure
+        </button>
+      </div>
+    }
+
+    @if (mapNotice()) {
+      <div class="map-notice" role="status">{{ mapNotice() }}</div>
+    }
+
+    @if (!planner.planning()) {
+      <button
+        type="button"
+        class="route-fab"
+        [disabled]="trailGraph.building() || !trailGraph.ready()"
+        (click)="startPlanning()"
+      >
+        New route
+      </button>
+    }
+
+    @if (planner.showNameDialog()) {
+      <div class="name-dialog-backdrop" role="presentation">
+        <form class="name-dialog" (ngSubmit)="saveRoute()" aria-label="Name route">
+          <h2 class="name-dialog__title">Name your route</h2>
+          <label class="name-dialog__label" for="route-name">Route name</label>
+          <input
+            id="route-name"
+            class="name-dialog__input"
+            type="text"
+            name="routeName"
+            [(ngModel)]="routeName"
+            required
+            autofocus
+            placeholder="e.g. Pragser Wildsee loop"
+          />
+          <div class="name-dialog__actions">
+            <button
+              type="submit"
+              class="name-dialog__btn name-dialog__btn--primary"
+              [disabled]="!routeName.trim()"
+            >
+              Save
+            </button>
+            <button type="button" class="name-dialog__btn" (click)="cancelSaveDialog()">
+              Cancel
+            </button>
+          </div>
+        </form>
+      </div>
+    }
+  </div>
 </div>
