@@ -1,0 +1,14 @@
+<div class="hut-map-layout">
+  <header class="hut-map-banner" aria-live="polite">
+    <h1 class="hut-map-banner__title">Eastern Alps</h1>
+    @if (loading) {
+      <p class="hut-map-banner__status">Loading huts…</p>
+    } @else if (loadError) {
+      <p class="hut-map-banner__status hut-map-banner__status--error">{{ loadError }}</p>
+    } @else {
+      <p class="hut-map-banner__status">{{ hutCount }} alpine &amp; wilderness huts</p>
+    }
+  </header>
+
+  <div #mapContainer class="map-container" role="application" aria-label="Topographic map of Eastern Alps huts"></div>
+</div>
