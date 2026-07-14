@@ -2,13 +2,32 @@
   <header class="hut-map-banner" aria-live="polite">
     <h1 class="hut-map-banner__title">Eastern Alps</h1>
     @if (loading) {
-      <p class="hut-map-banner__status">Loading huts…</p>
-    } @else if (loadError) {
+      <p class="hut-map-banner__status">Loading huts &amp; trails…</p>
+    } @else if (loadError && hutCount === 0 && trailCount === 0) {
       <p class="hut-map-banner__status hut-map-banner__status--error">{{ loadError }}</p>
     } @else {
-      <p class="hut-map-banner__status">{{ hutCount }} alpine &amp; wilderness huts</p>
+      <p class="hut-map-banner__status">
+        {{ hutCount }} huts · {{ trailCount }} SAC trails
+      </p>
+      @if (loadError) {
+        <p class="hut-map-banner__status hut-map-banner__status--error">{{ loadError }}</p>
+      }
+      <ul class="hut-map-legend" aria-label="SAC trail colors">
+        @for (item of legendItems; track item.label) {
+          <li class="hut-map-legend__item">
+            <span class="hut-map-legend__swatch" [style.background]="item.color"></span>
+            {{ item.label }}
+          </li>
+        }
+      </ul>
+      <p class="hut-map-banner__hint">Zoom in to see trails</p>
     }
   </header>
 
-  <div #mapContainer class="map-container" role="application" aria-label="Topographic map of Eastern Alps huts"></div>
+  <div
+    #mapContainer
+    class="map-container"
+    role="application"
+    aria-label="Topographic map of Eastern Alps huts and SAC-rated trails"
+  ></div>
 </div>
