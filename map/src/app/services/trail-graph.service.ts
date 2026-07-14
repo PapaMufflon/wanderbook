@@ -1,6 +1,11 @@
 import { Injectable, signal } from '@angular/core';
 import { RoutePathResult } from '../models/route.model';
-import { TrailGeoJsonFeature } from '../models/trail.model';
+
+export interface GraphLineFeature {
+  geometry: {
+    coordinates: [number, number][];
+  };
+}
 
 const COORD_PRECISION = 5;
 const GRID_CELL_SIZE = 0.01;
@@ -28,13 +33,14 @@ interface MinHeapItem {
 export class TrailGraphService {
   readonly ready = signal(false);
   readonly building = signal(false);
+  readonly extending = signal(false);
 
   private nodes: GraphNode[] = [];
   private adjacency = new Map<number, GraphEdge[]>();
   private grid = new Map<string, number[]>();
   private nodeKeyToId = new Map<string, number>();
 
-  build(features: TrailGeoJsonFeature[]): void {
+  build(features: GraphLineFeature[]): void {
     if (this.building()) {
       return;
     }
@@ -62,6 +68,40 @@ export class TrailGraphService {
     };
 
     requestAnimationFrame(processChunk);
+  }
+
+  extend(features: GraphLineFeature[]): Promise<void> {
+    if (!this.ready() || features.length === 0) {
+      return Promise.resolve();
+    }
+
+    if (this.extending()) {
+      return Promise.resolve();
+    }
+
+    this.extending.set(true);
+
+    return new Promise((resolve) => {
+      let featureIndex = 0;
+
+      const processChunk = (): void => {
+        const end = Math.min(featureIndex + BUILD_CHUNK_SIZE, features.length);
+
+        for (; featureIndex < end; featureIndex += 1) {
+          this.addFeatureEdges(features[featureIndex]);
+        }
+
+        if (featureIndex < features.length) {
+          requestAnimationFrame(processChunk);
+          return;
+        }
+
+        this.extending.set(false);
+        resolve();
+      };
+
+      requestAnimationFrame(processChunk);
+    });
   }
 
   snap(lat: number, lng: number): { lat: number; lng: number; nodeId: number } | null {
@@ -176,7 +216,7 @@ export class TrailGraphService {
     this.nodeKeyToId = new Map();
   }
 
-  private addFeatureEdges(feature: TrailGeoJsonFeature): void {
+  private addFeatureEdges(feature: GraphLineFeature): void {
     const coordinates = feature.geometry?.coordinates;
     if (!coordinates || coordinates.length < 2) {
       return;

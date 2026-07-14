@@ -16,6 +16,12 @@
         @if (trailGraph.building()) {
           <p class="hut-sidebar__status">Building trail graph…</p>
         }
+        @if (planner.preparing() || overpassRoads.loading()) {
+          <p class="hut-sidebar__status">Downloading local roads…</p>
+        }
+        @if (trailGraph.extending()) {
+          <p class="hut-sidebar__status">Merging roads into route graph…</p>
+        }
         <ul class="hut-sidebar__legend" aria-label="SAC trail colors">
           @for (item of legendItems; track item.label) {
             <li class="hut-sidebar__legend-item">
@@ -155,7 +161,13 @@
           type="button"
           class="map-context-menu__item"
           role="menuitem"
-          [disabled]="trailGraph.building() || !trailGraph.ready()"
+          [disabled]="
+            trailGraph.building() ||
+            !trailGraph.ready() ||
+            planner.preparing() ||
+            trailGraph.extending() ||
+            overpassRoads.loading()
+          "
           (click)="startRouteFromMenu()"
         >
           Start route
@@ -179,7 +191,13 @@
       <button
         type="button"
         class="route-fab"
-        [disabled]="trailGraph.building() || !trailGraph.ready()"
+        [disabled]="
+          trailGraph.building() ||
+          !trailGraph.ready() ||
+          planner.preparing() ||
+          trailGraph.extending() ||
+          overpassRoads.loading()
+        "
         (click)="startPlanning()"
       >
         New route

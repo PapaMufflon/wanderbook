@@ -24,10 +24,12 @@ import {
   TrailGeoJsonCollection,
   TrailGeoJsonFeature,
 } from '../../models/trail.model';
-import { RoutePlannerService } from '../../services/route-planner.service';
+import { RoutePlannerService, ROUTE_MIN_ZOOM } from '../../services/route-planner.service';
 import { MeasureService } from '../../services/measure.service';
 import { SavedRoutesService } from '../../services/saved-routes.service';
 import { TrailGraphService } from '../../services/trail-graph.service';
+import { OverpassRoadsService } from '../../services/overpass-roads.service';
+import { MapBounds } from '../../models/road.model';
 import { midpoint } from '../../utils/geo.utils';
 import { createHutMarkerIcon } from './hut-marker.icon';
 
@@ -35,6 +37,8 @@ const EASTERN_ALPS_CENTER: L.LatLngExpression = [47.3, 12.8];
 const DEFAULT_ZOOM = 8;
 const TRAIL_MIN_ZOOM = 11;
 const TRAIL_MAX_FEATURES = 8000;
+const ROUTE_BOUNDS_PADDING = 0.15;
+const ROAD_OVERLAY_COLOR = '#94a3b8';
 const DRAFT_ROUTE_COLOR = '#0ea5e9';
 const MEASURE_COLOR = '#111827';
 const SAVED_ROUTE_COLORS = ['#2563eb', '#059669', '#d97706', '#7c3aed', '#db2777'];
@@ -83,6 +87,7 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
   protected readonly measure = inject(MeasureService);
   protected readonly savedRoutes = inject(SavedRoutesService);
   protected readonly trailGraph = inject(TrailGraphService);
+  protected readonly overpassRoads = inject(OverpassRoadsService);
   private readonly ngZone = inject(NgZone);
 
   protected hutCount = 0;
@@ -104,9 +109,11 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
   private map?: L.Map;
   private clusterGroup?: L.MarkerClusterGroup;
   private trailPaneName = 'sacTrails';
+  private roadPaneName = 'roadOverlay';
   private routePaneName = 'routeOverlay';
   private trailRenderer?: L.Renderer;
   private trailLayer?: L.GeoJSON;
+  private roadLayer?: L.GeoJSON;
   private trailIndex: IndexedTrail[] = [];
   private draftPolyline?: L.Polyline;
   private draftMarkersLayer?: L.LayerGroup;
@@ -149,7 +156,9 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
       this.planner.planning();
       this.planner.waypoints();
       this.planner.geometry();
+      this.overpassRoads.lastFeatures();
       this.syncDraftLayers();
+      this.syncRoadOverlay();
       this.syncMapPlanningCursor();
     });
 
@@ -179,6 +188,7 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
     this.map?.off('click', this.onMapClick);
     this.clusterGroup?.clearLayers();
     this.trailLayer?.clearLayers();
+    this.roadLayer?.clearLayers();
     this.draftPolyline?.remove();
     this.draftMarkersLayer?.clearLayers();
     this.savedRouteLayer?.clearLayers();
@@ -187,6 +197,7 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
     this.map = undefined;
     this.clusterGroup = undefined;
     this.trailLayer = undefined;
+    this.roadLayer = undefined;
     this.trailRenderer = undefined;
     this.trailIndex = [];
   }
@@ -242,14 +253,30 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
     }
   }
 
-  protected startPlanning(): void {
+  protected async startPlanning(): Promise<void> {
     this.closeContextMenu();
     this.measure.cancelActive();
     this.savedRoutes.selectRoute(null);
-    this.planner.startPlanning();
+
+    if (!this.map) {
+      return;
+    }
+
+    if (this.map.getZoom() < ROUTE_MIN_ZOOM) {
+      this.showMapNotice(`Zoom in closer (level ${ROUTE_MIN_ZOOM}+) before starting a route.`);
+      return;
+    }
+
+    const ok = await this.planner.preparePlanning(
+      this.getRoutingBounds(),
+      this.map.getZoom(),
+    );
+    if (!ok) {
+      this.showMapNotice(this.planner.statusMessage() ?? 'Could not start routing.');
+    }
   }
 
-  protected startRouteFromMenu(): void {
+  protected async startRouteFromMenu(): Promise<void> {
     const menu = this.contextMenu();
     if (!menu) {
       return;
@@ -260,7 +287,22 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
     this.measure.cancelActive();
     this.savedRoutes.selectRoute(null);
 
-    if (!this.planner.startPlanningAt(lat, lng)) {
+    if (!this.map) {
+      return;
+    }
+
+    if (this.map.getZoom() < ROUTE_MIN_ZOOM) {
+      this.showMapNotice(`Zoom in closer (level ${ROUTE_MIN_ZOOM}+) before starting a route.`);
+      return;
+    }
+
+    const ok = await this.planner.preparePlanningAt(
+      lat,
+      lng,
+      this.getRoutingBounds(),
+      this.map.getZoom(),
+    );
+    if (!ok) {
       this.showMapNotice(this.planner.statusMessage() ?? 'Could not start route here.');
     }
   }
@@ -303,6 +345,7 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
 
   protected cancelPlanning(): void {
     this.planner.cancelPlanning();
+    this.syncRoadOverlay();
   }
 
   protected finishPlanning(): void {
@@ -362,6 +405,12 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
       trailPane.style.zIndex = '350';
     }
 
+    this.map.createPane(this.roadPaneName);
+    const roadPane = this.map.getPane(this.roadPaneName);
+    if (roadPane) {
+      roadPane.style.zIndex = '340';
+    }
+
     this.map.createPane(this.routePaneName);
     const routePane = this.map.getPane(this.routePaneName);
     if (routePane) {
@@ -394,6 +443,17 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
         `);
       },
     } as L.GeoJSONOptions).addTo(this.map);
+
+    this.roadLayer = L.geoJSON(undefined, {
+      pane: this.roadPaneName,
+      style: () => ({
+        color: ROAD_OVERLAY_COLOR,
+        weight: 2,
+        opacity: 0.6,
+        lineCap: 'round',
+        lineJoin: 'round',
+      }),
+    }).addTo(this.map);
 
     this.draftPolyline = L.polyline([], {
       pane: this.routePaneName,
@@ -633,6 +693,38 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
 
       this.draftMarkersLayer?.addLayer(marker);
     });
+  }
+
+  private syncRoadOverlay(): void {
+    if (!this.roadLayer) {
+      return;
+    }
+
+    this.roadLayer.clearLayers();
+
+    if (!this.planner.planning()) {
+      return;
+    }
+
+    const features = this.overpassRoads.lastFeatures();
+    if (features.length === 0) {
+      return;
+    }
+
+    this.roadLayer.addData({
+      type: 'FeatureCollection',
+      features,
+    } as GeoJSON.FeatureCollection);
+  }
+
+  private getRoutingBounds(): MapBounds {
+    const bounds = this.map!.getBounds().pad(ROUTE_BOUNDS_PADDING);
+    return {
+      south: bounds.getSouth(),
+      west: bounds.getWest(),
+      north: bounds.getNorth(),
+      east: bounds.getEast(),
+    };
   }
 
   private syncSavedRouteLayers(): void {
