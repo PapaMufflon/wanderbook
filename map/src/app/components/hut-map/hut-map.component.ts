@@ -18,7 +18,7 @@ import {
   HutGeoJsonCollection,
   HutType,
 } from '../../models/hut.model';
-import { SavedRoute } from '../../models/route.model';
+import { SavedRoute, RouteSegment } from '../../models/route.model';
 import {
   SacScale,
   TrailGeoJsonCollection,
@@ -31,6 +31,7 @@ import { TrailGraphService } from '../../services/trail-graph.service';
 import { OverpassRoadsService } from '../../services/overpass-roads.service';
 import { MapBounds } from '../../models/road.model';
 import { midpoint } from '../../utils/geo.utils';
+import { getRouteSegmentColor, SAC_COLORS } from '../../utils/sac-colors';
 import { createHutMarkerIcon } from './hut-marker.icon';
 
 const EASTERN_ALPS_CENTER: L.LatLngExpression = [47.3, 12.8];
@@ -39,19 +40,10 @@ const TRAIL_MIN_ZOOM = 11;
 const TRAIL_MAX_FEATURES = 8000;
 const ROUTE_BOUNDS_PADDING = 0.15;
 const ROAD_OVERLAY_COLOR = '#94a3b8';
-const DRAFT_ROUTE_COLOR = '#0ea5e9';
 const MEASURE_COLOR = '#111827';
 const SAVED_ROUTE_COLORS = ['#2563eb', '#059669', '#d97706', '#7c3aed', '#db2777'];
-
-const SAC_COLORS: Record<SacScale | 'unknown', string> = {
-  T1: '#2563eb',
-  T2: '#2563eb',
-  T3: '#dc2626',
-  T4: '#111111',
-  T5: '#111111',
-  T6: '#111111',
-  unknown: '#9ca3af',
-};
+const ROUTE_LINE_WEIGHT = 6;
+const ROUTE_LINE_WEIGHT_SELECTED = 8;
 
 interface IndexedTrail {
   feature: TrailGeoJsonFeature;
@@ -63,6 +55,12 @@ interface MapContextMenu {
   y: number;
   lat: number;
   lng: number;
+}
+
+interface WaypointContextMenu {
+  x: number;
+  y: number;
+  waypointId: string;
 }
 
 interface MeasureLabelPosition {
@@ -96,6 +94,7 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
   protected loading = true;
   protected routeName = '';
   protected contextMenu = signal<MapContextMenu | null>(null);
+  protected waypointContextMenu = signal<WaypointContextMenu | null>(null);
   protected measureLabels = signal<MeasureLabelPosition[]>([]);
   protected mapNotice = signal<string | null>(null);
 
@@ -115,11 +114,13 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
   private trailLayer?: L.GeoJSON;
   private roadLayer?: L.GeoJSON;
   private trailIndex: IndexedTrail[] = [];
-  private draftPolyline?: L.Polyline;
+  private draftRouteLayer?: L.LayerGroup;
   private draftMarkersLayer?: L.LayerGroup;
   private savedRouteLayer?: L.LayerGroup;
   private measureLayer?: L.LayerGroup;
   private suppressDocumentMenuClose = false;
+  private draggingWaypointId: string | null = null;
+  private draftWaypointMarkers = new Map<string, L.Marker>();
   private onMapMove = (): void => {
     this.refreshVisibleTrails();
     this.updateMeasureLabelPositions();
@@ -134,6 +135,11 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
     this.ngZone.run(() => {
       if (this.contextMenu()) {
         this.closeContextMenu();
+        return;
+      }
+
+      if (this.waypointContextMenu()) {
+        this.closeWaypointContextMenu();
         return;
       }
 
@@ -156,6 +162,7 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
       this.planner.planning();
       this.planner.waypoints();
       this.planner.geometry();
+      this.planner.segments();
       this.overpassRoads.lastFeatures();
       this.syncDraftLayers();
       this.syncRoadOverlay();
@@ -165,6 +172,7 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
     effect(() => {
       this.savedRoutes.routes();
       this.savedRoutes.selectedRouteId();
+      this.planner.editingRouteId();
       this.syncSavedRouteLayers();
     });
 
@@ -189,7 +197,7 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
     this.clusterGroup?.clearLayers();
     this.trailLayer?.clearLayers();
     this.roadLayer?.clearLayers();
-    this.draftPolyline?.remove();
+    this.draftRouteLayer?.clearLayers();
     this.draftMarkersLayer?.clearLayers();
     this.savedRouteLayer?.clearLayers();
     this.measureLayer?.clearLayers();
@@ -209,16 +217,18 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
       return;
     }
 
-    if (!this.contextMenu()) {
-      return;
-    }
-
     const target = event.target as HTMLElement | null;
     if (target?.closest('.map-context-menu')) {
       return;
     }
 
-    this.closeContextMenu();
+    if (this.contextMenu()) {
+      this.closeContextMenu();
+    }
+
+    if (this.waypointContextMenu()) {
+      this.closeWaypointContextMenu();
+    }
   }
 
   @HostListener('window:keydown', ['$event'])
@@ -226,6 +236,10 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
     if (event.key === 'Escape') {
       if (this.contextMenu()) {
         this.closeContextMenu();
+        return;
+      }
+      if (this.waypointContextMenu()) {
+        this.closeWaypointContextMenu();
         return;
       }
       if (this.measure.active()) {
@@ -334,6 +348,54 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
     this.contextMenu.set(null);
   }
 
+  protected closeWaypointContextMenu(): void {
+    this.waypointContextMenu.set(null);
+  }
+
+  protected deleteWaypointFromMenu(): void {
+    const menu = this.waypointContextMenu();
+    if (!menu) {
+      return;
+    }
+
+    this.planner.removeWaypoint(menu.waypointId);
+    this.closeWaypointContextMenu();
+  }
+
+  protected isRouteActionDisabled(): boolean {
+    return (
+      this.trailGraph.building() ||
+      !this.trailGraph.ready() ||
+      this.planner.preparing() ||
+      this.trailGraph.extending() ||
+      this.overpassRoads.loading()
+    );
+  }
+
+  protected async startEditing(event: MouseEvent, route: SavedRoute): Promise<void> {
+    event.stopPropagation();
+    this.closeContextMenu();
+    this.closeWaypointContextMenu();
+    this.measure.cancelActive();
+    this.savedRoutes.selectRoute(route.id);
+
+    if (!this.map) {
+      return;
+    }
+
+    this.flyToRoute(route);
+
+    const bounds = this.getRouteBounds(route);
+    const ok = await this.planner.prepareEditPlanning(
+      route,
+      bounds,
+      Math.max(this.map.getZoom(), ROUTE_MIN_ZOOM),
+    );
+    if (!ok) {
+      this.showMapNotice(this.planner.statusMessage() ?? 'Could not start editing route.');
+    }
+  }
+
   private showMapNotice(message: string): void {
     this.mapNotice.set(message);
     window.setTimeout(() => {
@@ -349,7 +411,23 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
   }
 
   protected finishPlanning(): void {
+    if (this.planner.isEditing()) {
+      this.finishEditing();
+      return;
+    }
+
     this.planner.openFinishDialog();
+  }
+
+  protected finishEditing(): void {
+    const route = this.planner.saveEditedRoute();
+    if (!route) {
+      return;
+    }
+
+    this.savedRoutes.updateRoute(route);
+    this.savedRoutes.selectRoute(route.id);
+    this.planner.completeSave();
   }
 
   protected saveRoute(): void {
@@ -370,6 +448,10 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
   }
 
   protected onRouteSelect(route: SavedRoute): void {
+    if (this.planner.planning()) {
+      return;
+    }
+
     const nextId = this.savedRoutes.selectedRouteId() === route.id ? null : route.id;
     this.savedRoutes.selectRoute(nextId);
     if (nextId) {
@@ -455,15 +537,7 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
       }),
     }).addTo(this.map);
 
-    this.draftPolyline = L.polyline([], {
-      pane: this.routePaneName,
-      color: DRAFT_ROUTE_COLOR,
-      weight: 5,
-      opacity: 0.95,
-      lineCap: 'round',
-      lineJoin: 'round',
-    }).addTo(this.map);
-
+    this.draftRouteLayer = L.layerGroup([], { pane: this.routePaneName }).addTo(this.map);
     this.draftMarkersLayer = L.layerGroup([], { pane: this.routePaneName }).addTo(this.map);
     this.savedRouteLayer = L.layerGroup([], { pane: this.routePaneName }).addTo(this.map);
     this.measureLayer = L.layerGroup([], { pane: this.routePaneName }).addTo(this.map);
@@ -530,7 +604,12 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
         this.trailIndex = trailResult.value.indexed;
         this.trailCount = trailResult.value.indexed.length;
         this.refreshVisibleTrails();
-        this.trailGraph.build(trailResult.value.features);
+        this.trailGraph.build(
+          trailResult.value.features.map((feature) => ({
+            geometry: feature.geometry,
+            sacScale: feature.properties.sacScale ?? 'unknown',
+          })),
+        );
       } else {
         this.trailCount = 0;
         errors.push(
@@ -664,35 +743,75 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
   }
 
   private syncDraftLayers(): void {
-    if (!this.draftPolyline || !this.draftMarkersLayer) {
+    if (!this.draftRouteLayer || !this.draftMarkersLayer) {
       return;
     }
 
-    const geometry = this.planner.geometry();
-    this.draftPolyline.setLatLngs(geometry);
+    this.draftRouteLayer.clearLayers();
+    this.renderRouteSegments(this.draftRouteLayer, this.planner.segments(), {
+      weight: ROUTE_LINE_WEIGHT,
+      opacity: 0.95,
+    });
+
+    if (this.draggingWaypointId) {
+      return;
+    }
 
     this.draftMarkersLayer.clearLayers();
+    this.draftWaypointMarkers.clear();
     const waypoints = this.planner.waypoints();
 
     waypoints.forEach((waypoint, index) => {
-      const marker = L.circleMarker([waypoint.lat, waypoint.lng], {
+      const marker = L.marker([waypoint.lat, waypoint.lng], {
         pane: this.routePaneName,
-        radius: 10,
-        color: '#ffffff',
-        weight: 2,
-        fillColor: DRAFT_ROUTE_COLOR,
-        fillOpacity: 1,
+        draggable: this.planner.planning(),
+        icon: this.createWaypointMarkerIcon(index + 1),
+        zIndexOffset: 1000,
       });
 
-      marker.bindTooltip(String(index + 1), {
-        permanent: true,
-        direction: 'center',
-        className: 'route-waypoint-label',
-        opacity: 1,
+      marker.on('click', (event) => {
+        L.DomEvent.stopPropagation(event);
+        this.ngZone.run(() => this.openWaypointContextMenu(event, waypoint.id));
       });
 
+      marker.on('dragstart', () => {
+        this.draggingWaypointId = waypoint.id;
+        this.closeWaypointContextMenu();
+      });
+
+      marker.on('drag', (event) => {
+        const { lat, lng } = event.target.getLatLng();
+        this.ngZone.run(() => this.planner.moveWaypointDuringDrag(waypoint.id, lat, lng));
+      });
+
+      marker.on('dragend', (event) => {
+        const { lat, lng } = event.target.getLatLng();
+        this.draggingWaypointId = null;
+        this.ngZone.run(() => this.planner.finishWaypointDrag(waypoint.id, lat, lng));
+      });
+
+      this.draftWaypointMarkers.set(waypoint.id, marker);
       this.draftMarkersLayer?.addLayer(marker);
     });
+  }
+
+  private createWaypointMarkerIcon(label: number): L.DivIcon {
+    return L.divIcon({
+      className: 'route-waypoint-marker',
+      html: `<span class="route-waypoint-marker__circle">${label}</span>`,
+      iconSize: [20, 20],
+      iconAnchor: [10, 10],
+    });
+  }
+
+  private openWaypointContextMenu(event: L.LeafletMouseEvent, waypointId: string): void {
+    this.closeContextMenu();
+    this.waypointContextMenu.set({
+      x: event.containerPoint.x,
+      y: event.containerPoint.y,
+      waypointId,
+    });
+    this.suppressDocumentMenuClose = true;
   }
 
   private syncRoadOverlay(): void {
@@ -727,6 +846,22 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
     };
   }
 
+  private getRouteBounds(route: SavedRoute): MapBounds {
+    const bounds =
+      route.geometry.length > 0
+        ? L.latLngBounds(route.geometry).pad(ROUTE_BOUNDS_PADDING)
+        : L.latLngBounds(route.waypoints.map((waypoint) => [waypoint.lat, waypoint.lng])).pad(
+            ROUTE_BOUNDS_PADDING,
+          );
+
+    return {
+      south: bounds.getSouth(),
+      west: bounds.getWest(),
+      north: bounds.getNorth(),
+      east: bounds.getEast(),
+    };
+  }
+
   private syncSavedRouteLayers(): void {
     if (!this.savedRouteLayer) {
       return;
@@ -734,23 +869,61 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
 
     this.savedRouteLayer.clearLayers();
     const selectedId = this.savedRoutes.selectedRouteId();
+    const editingRouteId = this.planner.editingRouteId();
 
-    this.savedRoutes.routes().forEach((route, index) => {
+    this.savedRoutes.routes().forEach((route) => {
+      if (route.id === editingRouteId) {
+        return;
+      }
+
       const selected = route.id === selectedId;
-      const color = this.getRouteColor(index);
+      const segments = this.getRouteSegments(route);
 
-      const polyline = L.polyline(route.geometry, {
-        pane: this.routePaneName,
-        color,
-        weight: selected ? 6 : 4,
+      this.renderRouteSegments(this.savedRouteLayer!, segments, {
+        weight: selected ? ROUTE_LINE_WEIGHT_SELECTED : ROUTE_LINE_WEIGHT,
         opacity: selected ? 0.95 : 0.55,
+        tooltip: route.name,
+      });
+    });
+  }
+
+  private getRouteSegments(route: SavedRoute): RouteSegment[] {
+    if (route.segments && route.segments.length > 0) {
+      return route.segments;
+    }
+
+    if (route.geometry.length === 0) {
+      return [];
+    }
+
+    return [{ geometry: route.geometry, sacScale: 'unknown' }];
+  }
+
+  private renderRouteSegments(
+    layer: L.LayerGroup,
+    segments: RouteSegment[],
+    options: { weight: number; opacity: number; tooltip?: string },
+  ): void {
+    for (const segment of segments) {
+      if (segment.geometry.length < 2) {
+        continue;
+      }
+
+      const polyline = L.polyline(segment.geometry, {
+        pane: this.routePaneName,
+        color: getRouteSegmentColor(segment.sacScale),
+        weight: options.weight,
+        opacity: options.opacity,
         lineCap: 'round',
         lineJoin: 'round',
       });
 
-      polyline.bindTooltip(route.name, { sticky: true });
-      this.savedRouteLayer?.addLayer(polyline);
-    });
+      if (options.tooltip) {
+        polyline.bindTooltip(options.tooltip, { sticky: true });
+      }
+
+      layer.addLayer(polyline);
+    }
   }
 
   private syncMapPlanningCursor(): void {

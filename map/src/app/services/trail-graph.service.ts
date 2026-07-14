@@ -1,10 +1,11 @@
 import { Injectable, signal } from '@angular/core';
-import { RoutePathResult } from '../models/route.model';
+import { RoutePathResult, RouteSegment, RouteSegmentScale } from '../models/route.model';
 
 export interface GraphLineFeature {
   geometry: {
     coordinates: [number, number][];
   };
+  sacScale?: RouteSegmentScale;
 }
 
 const COORD_PRECISION = 5;
@@ -22,6 +23,7 @@ interface GraphEdge {
   to: number;
   weight: number;
   geometry: [number, number][];
+  sacScale: RouteSegmentScale;
 }
 
 interface MinHeapItem {
@@ -122,9 +124,14 @@ export class TrailGraphService {
     if (!this.ready() || fromNodeId === toNodeId) {
       const node = this.nodes[fromNodeId];
       if (!node) {
-        return { geometry: [], found: false };
+        return { geometry: [], segments: [], found: false };
       }
-      return { geometry: [[node.lat, node.lng]], found: true };
+      const point: [number, number] = [node.lat, node.lng];
+      return {
+        geometry: [point],
+        segments: [{ geometry: [point], sacScale: 'unknown' }],
+        found: true,
+      };
     }
 
     const previous = new Map<number, { from: number; edge: GraphEdge }>();
@@ -162,11 +169,13 @@ export class TrailGraphService {
     }
 
     if (!previous.has(toNodeId) && fromNodeId !== toNodeId) {
-      return { geometry: [], found: false };
+      return { geometry: [], segments: [], found: false };
     }
 
+    const segments = this.reconstructPath(fromNodeId, toNodeId, previous);
     return {
-      geometry: this.reconstructPath(fromNodeId, toNodeId, previous),
+      geometry: flattenSegments(segments),
+      segments,
       found: true,
     };
   }
@@ -175,15 +184,21 @@ export class TrailGraphService {
     waypoints: { lat: number; lng: number; nodeId?: number }[],
   ): RoutePathResult {
     if (waypoints.length === 0) {
-      return { geometry: [], found: true };
+      return { geometry: [], segments: [], found: true };
     }
 
     if (waypoints.length === 1) {
-      const point = waypoints[0];
-      return { geometry: [[point.lat, point.lng]], found: true };
+      const point: [number, number] = [waypoints[0].lat, waypoints[0].lng];
+      return {
+        geometry: [point],
+        segments: [{ geometry: [point], sacScale: 'unknown' }],
+        found: true,
+      };
     }
 
-    const geometry: [number, number][] = [[waypoints[0].lat, waypoints[0].lng]];
+    const segments: RouteSegment[] = [
+      { geometry: [[waypoints[0].lat, waypoints[0].lng]], sacScale: 'unknown' },
+    ];
 
     for (let index = 1; index < waypoints.length; index += 1) {
       const from = waypoints[index - 1];
@@ -193,20 +208,18 @@ export class TrailGraphService {
       const toNodeId = to.nodeId ?? this.snap(to.lat, to.lng)?.nodeId;
 
       if (fromNodeId == null || toNodeId == null) {
-        return { geometry: [], found: false };
+        return { geometry: [], segments: [], found: false };
       }
 
       const segment = this.findPath(fromNodeId, toNodeId);
       if (!segment.found) {
-        return { geometry: [], found: false };
+        return { geometry: [], segments: [], found: false };
       }
 
-      for (let pointIndex = 1; pointIndex < segment.geometry.length; pointIndex += 1) {
-        geometry.push(segment.geometry[pointIndex]);
-      }
+      appendSegments(segments, segment.segments);
     }
 
-    return { geometry, found: true };
+    return { geometry: flattenSegments(segments), segments, found: true };
   }
 
   private resetGraph(): void {
@@ -222,6 +235,7 @@ export class TrailGraphService {
       return;
     }
 
+    const sacScale = feature.sacScale ?? 'unknown';
     let previousNodeId: number | null = null;
 
     for (const [lng, lat] of coordinates) {
@@ -240,11 +254,11 @@ export class TrailGraphService {
           this.addEdge(previousNodeId, nodeId, weight, [
             [previous.lat, previous.lng],
             [current.lat, current.lng],
-          ]);
+          ], sacScale);
           this.addEdge(nodeId, previousNodeId, weight, [
             [current.lat, current.lng],
             [previous.lat, previous.lng],
-          ]);
+          ], sacScale);
         }
       }
 
@@ -267,7 +281,13 @@ export class TrailGraphService {
     return id;
   }
 
-  private addEdge(from: number, to: number, weight: number, geometry: [number, number][]): void {
+  private addEdge(
+    from: number,
+    to: number,
+    weight: number,
+    geometry: [number, number][],
+    sacScale: RouteSegmentScale,
+  ): void {
     const edges = this.adjacency.get(from);
     if (!edges) {
       return;
@@ -278,7 +298,7 @@ export class TrailGraphService {
       return;
     }
 
-    edges.push({ to, weight, geometry });
+    edges.push({ to, weight, geometry, sacScale });
   }
 
   private addNodeToGrid(nodeId: number, lat: number, lng: number): void {
@@ -324,8 +344,8 @@ export class TrailGraphService {
     fromNodeId: number,
     toNodeId: number,
     previous: Map<number, { from: number; edge: GraphEdge }>,
-  ): [number, number][] {
-    const segments: [number, number][][] = [];
+  ): RouteSegment[] {
+    const edgeSegments: GraphEdge[] = [];
     let current = toNodeId;
 
     while (current !== fromNodeId) {
@@ -333,34 +353,32 @@ export class TrailGraphService {
       if (!step) {
         break;
       }
-      segments.push(step.edge.geometry);
+      edgeSegments.push(step.edge);
       current = step.from;
     }
 
-    segments.reverse();
+    edgeSegments.reverse();
 
-    const geometry: [number, number][] = [];
-    for (const segment of segments) {
-      for (let index = 0; index < segment.length; index += 1) {
-        const point = segment[index];
-        const last = geometry.at(-1);
-        if (last && last[0] === point[0] && last[1] === point[1]) {
-          continue;
-        }
-        geometry.push(point);
-      }
-    }
+    const segments: RouteSegment[] = edgeSegments.map((edge) => ({
+      geometry: edge.geometry,
+      sacScale: edge.sacScale,
+    }));
 
-    if (geometry.length === 0) {
+    if (segments.length === 0) {
       const start = this.nodes[fromNodeId];
       const end = this.nodes[toNodeId];
       return [
-        [start.lat, start.lng],
-        [end.lat, end.lng],
+        {
+          geometry: [
+            [start.lat, start.lng],
+            [end.lat, end.lng],
+          ],
+          sacScale: 'unknown',
+        },
       ];
     }
 
-    return geometry;
+    return mergeAdjacentSegments(segments);
   }
 
   private pushHeap(heap: MinHeapItem[], item: MinHeapItem): void {
@@ -412,6 +430,69 @@ export class TrailGraphService {
       index = smallest;
     }
   }
+}
+
+function flattenSegments(segments: RouteSegment[]): [number, number][] {
+  const geometry: [number, number][] = [];
+
+  for (const segment of segments) {
+    for (const point of segment.geometry) {
+      const last = geometry.at(-1);
+      if (last && last[0] === point[0] && last[1] === point[1]) {
+        continue;
+      }
+      geometry.push(point);
+    }
+  }
+
+  return geometry;
+}
+
+function appendSegments(target: RouteSegment[], next: RouteSegment[]): void {
+  for (const segment of next) {
+    const last = target.at(-1);
+    if (last && last.sacScale === segment.sacScale) {
+      last.geometry = mergeSegmentGeometry(last.geometry, segment.geometry);
+      continue;
+    }
+    target.push({
+      geometry: [...segment.geometry],
+      sacScale: segment.sacScale,
+    });
+  }
+}
+
+function mergeAdjacentSegments(segments: RouteSegment[]): RouteSegment[] {
+  const merged: RouteSegment[] = [];
+
+  for (const segment of segments) {
+    const last = merged.at(-1);
+    if (last && last.sacScale === segment.sacScale) {
+      last.geometry = mergeSegmentGeometry(last.geometry, segment.geometry);
+      continue;
+    }
+    merged.push({
+      geometry: [...segment.geometry],
+      sacScale: segment.sacScale,
+    });
+  }
+
+  return merged;
+}
+
+function mergeSegmentGeometry(
+  left: [number, number][],
+  right: [number, number][],
+): [number, number][] {
+  const geometry = [...left];
+  for (const point of right) {
+    const last = geometry.at(-1);
+    if (last && last[0] === point[0] && last[1] === point[1]) {
+      continue;
+    }
+    geometry.push(point);
+  }
+  return geometry;
 }
 
 function nodeKey(lat: number, lng: number): string {

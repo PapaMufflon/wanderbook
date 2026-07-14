@@ -17,6 +17,13 @@ export class SavedRoutesService {
     this.persist();
   }
 
+  updateRoute(route: SavedRoute): void {
+    this.routes.update((routes) =>
+      routes.map((existing) => (existing.id === route.id ? route : existing)),
+    );
+    this.persist();
+  }
+
   deleteRoute(id: string): void {
     this.routes.update((routes) => routes.filter((route) => route.id !== id));
     if (this.selectedRouteId() === id) {

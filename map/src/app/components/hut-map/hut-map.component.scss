@@ -224,6 +224,22 @@
   color: #5c6f7d;
 }
 
+.saved-routes__edit {
+  flex: 0 0 auto;
+  align-self: center;
+  padding: 0.25rem 0.4rem;
+  border: none;
+  background: transparent;
+  font-size: 0.6875rem;
+  color: #1d5f8f;
+  cursor: pointer;
+}
+
+.saved-routes__edit:disabled {
+  color: #8aa0b0;
+  cursor: not-allowed;
+}
+
 .saved-routes__delete {
   flex: 0 0 auto;
   align-self: center;
@@ -326,6 +342,14 @@
 .map-context-menu__item:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+.map-context-menu__item--danger {
+  color: #a12828;
+}
+
+.map-context-menu__item--danger:hover:not(:disabled) {
+  background: #fde8e8;
 }
 
 .map-notice {
@@ -471,4 +495,29 @@
 
 :host ::ng-deep .route-waypoint-label::before {
   display: none;
+}
+
+:host ::ng-deep .route-waypoint-marker {
+  background: transparent;
+  border: none;
+  cursor: grab;
+}
+
+:host ::ng-deep .route-waypoint-marker:active {
+  cursor: grabbing;
+}
+
+:host ::ng-deep .route-waypoint-marker__circle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 2px solid #ffffff;
+  border-radius: 50%;
+  background: #0ea5e9;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  color: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 25%);
 }

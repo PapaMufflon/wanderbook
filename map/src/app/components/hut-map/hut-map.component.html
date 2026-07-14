@@ -36,7 +36,9 @@
 
     @if (planner.planning()) {
       <section class="planner-toolbar" aria-label="Route planner controls">
-        <p class="planner-toolbar__title">Planning route</p>
+        <p class="planner-toolbar__title">
+          {{ planner.isEditing() ? 'Editing route' : 'Planning route' }}
+        </p>
         @if (planner.statusMessage()) {
           <p class="planner-toolbar__status">{{ planner.statusMessage() }}</p>
         }
@@ -105,6 +107,15 @@
               </button>
               <button
                 type="button"
+                class="saved-routes__edit"
+                aria-label="Edit {{ route.name }}"
+                [disabled]="isRouteActionDisabled()"
+                (click)="startEditing($event, route)"
+              >
+                Edit
+              </button>
+              <button
+                type="button"
                 class="saved-routes__delete"
                 aria-label="Delete {{ route.name }}"
                 (click)="deleteRoute($event, route.id)"
@@ -161,13 +172,7 @@
           type="button"
           class="map-context-menu__item"
           role="menuitem"
-          [disabled]="
-            trailGraph.building() ||
-            !trailGraph.ready() ||
-            planner.preparing() ||
-            trailGraph.extending() ||
-            overpassRoads.loading()
-          "
+          [disabled]="isRouteActionDisabled()"
           (click)="startRouteFromMenu()"
         >
           Start route
@@ -183,6 +188,25 @@
       </div>
     }
 
+    @if (waypointContextMenu(); as menu) {
+      <div
+        class="map-context-menu"
+        [style.left.px]="menu.x"
+        [style.top.px]="menu.y"
+        role="menu"
+        (click)="$event.stopPropagation()"
+      >
+        <button
+          type="button"
+          class="map-context-menu__item map-context-menu__item--danger"
+          role="menuitem"
+          (click)="deleteWaypointFromMenu()"
+        >
+          Delete
+        </button>
+      </div>
+    }
+
     @if (mapNotice()) {
       <div class="map-notice" role="status">{{ mapNotice() }}</div>
     }
@@ -191,13 +215,7 @@
       <button
         type="button"
         class="route-fab"
-        [disabled]="
-          trailGraph.building() ||
-          !trailGraph.ready() ||
-          planner.preparing() ||
-          trailGraph.extending() ||
-          overpassRoads.loading()
-        "
+        [disabled]="isRouteActionDisabled()"
         (click)="startPlanning()"
       >
         New route
