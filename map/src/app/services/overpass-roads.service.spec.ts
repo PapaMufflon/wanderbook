@@ -73,9 +73,12 @@ describe('buildRoadsQuery', () => {
     });
 
     expect(query).toContain('footway|path|pedestrian');
+    expect(query).toContain('bridleway|cycleway');
     expect(query).toContain('residential|living_street');
+    expect(query).toContain('tertiary|secondary');
     expect(query).toContain('(47.1,12.2,47.3,12.4)');
     expect(query).toContain('["access"!~"private|no"]');
+    expect(query).toContain('["foot"~"^(yes|designated|permissive)$"]');
   });
 });
 

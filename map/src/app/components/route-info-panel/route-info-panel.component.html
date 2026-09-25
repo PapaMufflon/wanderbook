@@ -1,41 +1,12 @@
-<section class="route-info-panel" aria-label="Route details">
-  <header class="route-info-panel__header">
-    <div class="route-info-panel__title-wrap">
-      @if (editingName()) {
-        <input
-          #nameInput
-          class="route-info-panel__title-input"
-          type="text"
-          [value]="draftName()"
-          (input)="onDraftNameInput($event)"
-          (keydown)="onNameKeydown($event)"
-          (blur)="commitNameEdit()"
-          aria-label="Route name"
-        />
-      } @else {
-        <button
-          type="button"
-          class="route-info-panel__title"
-          title="Rename route"
-          (click)="startNameEdit()"
-        >
-          {{ route().name }}
-        </button>
-      }
-      @if (renameError()) {
-        <p class="route-info-panel__rename-error">{{ renameError() }}</p>
-      }
-      <p class="route-info-panel__meta">{{ formatDistanceKm(totalKm()) }}</p>
-    </div>
-    <button
-      type="button"
-      class="route-info-panel__close"
-      aria-label="Close route details"
-      (click)="closePanel()"
-    >
-      ×
-    </button>
-  </header>
+<section class="route-info-panel__chart-block" aria-label="Elevation profile">
+  <button
+    type="button"
+    class="route-info-panel__close"
+    aria-label="Close route details"
+    (click)="closePanel()"
+  >
+    ×
+  </button>
 
   <div class="route-info-panel__chart-wrap" #chartContainer>
     @if (loading()) {
@@ -129,4 +100,150 @@
       </div>
     }
   </div>
+</section>
+
+<section class="route-info-panel__metadata" aria-label="Route metadata">
+  <div class="route-info-panel__field">
+    <label class="route-info-panel__label" for="route-meta-name">Name</label>
+    <input
+      #nameInput
+      id="route-meta-name"
+      class="route-info-panel__name-input"
+      type="text"
+      [value]="draftName()"
+      (input)="onDraftNameInput($event)"
+      (focus)="onNameFocus()"
+      (keydown)="onNameKeydown($event)"
+      (blur)="commitNameEdit()"
+      aria-label="Route name"
+    />
+    @if (renameError()) {
+      <p class="route-info-panel__rename-error">{{ renameError() }}</p>
+    }
+  </div>
+
+  <div class="route-info-panel__row">
+    <p class="route-info-panel__meta">
+      {{ formatDistanceKm(totalKm()) }}
+      · ↑ {{ formatElevationM(ascentM()) }}
+      · ↓ {{ formatElevationM(descentM()) }}
+    </p>
+    <div class="route-info-panel__field route-info-panel__field--status">
+      <span class="route-info-panel__label">Status</span>
+      <app-route-marks
+        [marks]="currentMarks()"
+        [disabled]="savingMarks"
+        (marksChange)="onMarksChange($event)"
+      />
+      @if (marksError()) {
+        <p class="route-info-panel__rename-error">{{ marksError() }}</p>
+      }
+    </div>
+  </div>
+
+  <div class="route-info-panel__field route-info-panel__field--folder">
+    <label class="route-info-panel__label" for="route-meta-folder">Image folder</label>
+    <input
+      #folderInput
+      id="route-meta-folder"
+      class="route-info-panel__folder-input"
+      type="text"
+      [value]="draftFolder()"
+      (input)="onDraftFolderInput($event)"
+      (focus)="onFolderFocus()"
+      (keydown)="onFolderKeydown($event)"
+      (blur)="commitFolderEdit()"
+      placeholder="\\server\share\path or D:\Photos\route"
+      aria-label="Image folder path"
+      spellcheck="false"
+      autocomplete="off"
+    />
+    @if (folderError()) {
+      <p class="route-info-panel__rename-error">{{ folderError() }}</p>
+    }
+  </div>
+
+  @if (route().imageFolder) {
+    <section class="route-info-panel__gallery" aria-label="Route images">
+      @if (imagesLoading()) {
+        <p class="route-info-panel__gallery-status">Loading images…</p>
+      } @else if (imagesError()) {
+        <p class="route-info-panel__gallery-status route-info-panel__gallery-status--error">
+          {{ imagesError() }}
+        </p>
+      } @else if (images().length === 0) {
+        <p class="route-info-panel__gallery-status">No images in this folder.</p>
+      } @else {
+        <div class="route-info-panel__thumbs">
+          @for (image of images(); track image.name) {
+            <button
+              type="button"
+              class="route-info-panel__thumb"
+              [class.route-info-panel__thumb--video]="image.kind === 'video'"
+              [class.route-info-panel__thumb--raw]="image.kind === 'raw'"
+              (click)="openLightbox(image)"
+              [attr.aria-label]="'Open ' + image.name"
+            >
+              <span class="route-info-panel__thumb-frame">
+                @if (image.kind === 'video') {
+                  <video [src]="image.url" muted preload="metadata" playsinline></video>
+                  <span class="route-info-panel__thumb-badge">MP4</span>
+                } @else {
+                  <img [src]="image.url" [alt]="image.name" loading="lazy" />
+                  @if (image.kind === 'raw') {
+                    <span class="route-info-panel__thumb-badge">RW2</span>
+                  }
+                }
+              </span>
+            </button>
+          }
+        </div>
+      }
+    </section>
+  }
+
+  @if (lightboxUrl(); as url) {
+    <div
+      class="route-info-panel__lightbox"
+      role="dialog"
+      aria-modal="true"
+      [attr.aria-label]="lightboxName() ?? 'Media preview'"
+      (click)="closeLightbox()"
+    >
+      <button
+        type="button"
+        class="route-info-panel__lightbox-close"
+        aria-label="Close media preview"
+        (click)="closeLightbox()"
+      >
+        ×
+      </button>
+      <div class="route-info-panel__lightbox-body" (click)="$event.stopPropagation()">
+        @if (lightboxKind() === 'video') {
+          <video
+            class="route-info-panel__lightbox-video"
+            [src]="url"
+            controls
+            autoplay
+            playsinline
+          ></video>
+        } @else {
+          <img
+            class="route-info-panel__lightbox-image"
+            [src]="url"
+            [alt]="lightboxName() ?? 'Route media'"
+          />
+        }
+        @if (lightboxKind() === 'raw' && lightboxDownloadUrl(); as downloadUrl) {
+          <a
+            class="route-info-panel__lightbox-download"
+            [href]="downloadUrl"
+            [attr.download]="lightboxName()"
+          >
+            Download {{ lightboxName() }}
+          </a>
+        }
+      </div>
+    </div>
+  }
 </section>

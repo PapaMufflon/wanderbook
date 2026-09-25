@@ -1,5 +1,5 @@
 import { Injectable, signal } from '@angular/core';
-import { RoutePathResult, RouteSegment, RouteSegmentScale } from '../models/route.model';
+import { RoutePathResult, RouteSegment, RouteSegmentScale, WaypointLink } from '../models/route.model';
 
 export interface GraphLineFeature {
   geometry: {
@@ -181,7 +181,7 @@ export class TrailGraphService {
   }
 
   routeThroughWaypoints(
-    waypoints: { lat: number; lng: number; nodeId?: number }[],
+    waypoints: { lat: number; lng: number; nodeId?: number; link?: WaypointLink }[],
   ): RoutePathResult {
     if (waypoints.length === 0) {
       return { geometry: [], segments: [], found: true };
@@ -199,27 +199,44 @@ export class TrailGraphService {
     const segments: RouteSegment[] = [
       { geometry: [[waypoints[0].lat, waypoints[0].lng]], sacScale: 'unknown' },
     ];
+    let usedDirectConnect = false;
 
     for (let index = 1; index < waypoints.length; index += 1) {
       const from = waypoints[index - 1];
       const to = waypoints[index];
 
+      if (to.link === 'transit') {
+        appendSegments(segments, [transitSegment(from.lat, from.lng, to.lat, to.lng)]);
+        continue;
+      }
+
       const fromNodeId = from.nodeId ?? this.snap(from.lat, from.lng)?.nodeId;
       const toNodeId = to.nodeId ?? this.snap(to.lat, to.lng)?.nodeId;
 
       if (fromNodeId == null || toNodeId == null) {
-        return { geometry: [], segments: [], found: false };
+        appendSegments(segments, [directSegment(from.lat, from.lng, to.lat, to.lng)]);
+        usedDirectConnect = true;
+        continue;
       }
 
       const segment = this.findPath(fromNodeId, toNodeId);
       if (!segment.found) {
-        return { geometry: [], segments: [], found: false };
+        const start = this.nodes[fromNodeId] ?? { lat: from.lat, lng: from.lng };
+        const end = this.nodes[toNodeId] ?? { lat: to.lat, lng: to.lng };
+        appendSegments(segments, [directSegment(start.lat, start.lng, end.lat, end.lng)]);
+        usedDirectConnect = true;
+        continue;
       }
 
       appendSegments(segments, segment.segments);
     }
 
-    return { geometry: flattenSegments(segments), segments, found: true };
+    return {
+      geometry: flattenSegments(segments),
+      segments,
+      found: true,
+      usedDirectConnect,
+    };
   }
 
   private resetGraph(): void {
@@ -432,6 +449,41 @@ export class TrailGraphService {
   }
 }
 
+function directSegment(
+  fromLat: number,
+  fromLng: number,
+  toLat: number,
+  toLng: number,
+): RouteSegment {
+  return {
+    geometry: [
+      [fromLat, fromLng],
+      [toLat, toLng],
+    ],
+    sacScale: 'unknown',
+  };
+}
+
+function transitSegment(
+  fromLat: number,
+  fromLng: number,
+  toLat: number,
+  toLng: number,
+): RouteSegment {
+  return {
+    geometry: [
+      [fromLat, fromLng],
+      [toLat, toLng],
+    ],
+    sacScale: 'unknown',
+    transit: true,
+  };
+}
+
+function sameSegmentKind(left: RouteSegment, right: RouteSegment): boolean {
+  return left.sacScale === right.sacScale && Boolean(left.transit) === Boolean(right.transit);
+}
+
 function flattenSegments(segments: RouteSegment[]): [number, number][] {
   const geometry: [number, number][] = [];
 
@@ -451,13 +503,14 @@ function flattenSegments(segments: RouteSegment[]): [number, number][] {
 function appendSegments(target: RouteSegment[], next: RouteSegment[]): void {
   for (const segment of next) {
     const last = target.at(-1);
-    if (last && last.sacScale === segment.sacScale) {
+    if (last && sameSegmentKind(last, segment)) {
       last.geometry = mergeSegmentGeometry(last.geometry, segment.geometry);
       continue;
     }
     target.push({
       geometry: [...segment.geometry],
       sacScale: segment.sacScale,
+      ...(segment.transit ? { transit: true } : {}),
     });
   }
 }
@@ -467,13 +520,14 @@ function mergeAdjacentSegments(segments: RouteSegment[]): RouteSegment[] {
 
   for (const segment of segments) {
     const last = merged.at(-1);
-    if (last && last.sacScale === segment.sacScale) {
+    if (last && sameSegmentKind(last, segment)) {
       last.geometry = mergeSegmentGeometry(last.geometry, segment.geometry);
       continue;
     }
     merged.push({
       geometry: [...segment.geometry],
       sacScale: segment.sacScale,
+      ...(segment.transit ? { transit: true } : {}),
     });
   }
 

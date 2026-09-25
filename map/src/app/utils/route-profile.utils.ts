@@ -1,5 +1,5 @@
 import { Hut } from '../models/hut.model';
-import { SavedRoute, Waypoint } from '../models/route.model';
+import { RouteSegment, SavedRoute, Waypoint } from '../models/route.model';
 import { haversineKm } from './geo.utils';
 
 export interface ProfileSample {
@@ -17,9 +17,47 @@ export interface RouteMarkerOnProfile {
   kind: 'waypoint' | 'hut';
 }
 
+export interface RouteElevationChange {
+  ascentM: number;
+  descentM: number;
+}
+
 const DEFAULT_MAX_SAMPLES = 200;
 const DEFAULT_MIN_SAMPLE_SPACING_KM = 0.05;
+const ELEVATION_NOISE_THRESHOLD_M = 2;
 export const HUT_ROUTE_MAX_DISTANCE_KM = 1.5;
+
+/** Non-transit segments used for distance / elevation stats. */
+export function countedRouteSegments(route: SavedRoute): RouteSegment[] {
+  const segments = route.segments;
+  if (!segments || segments.length === 0) {
+    if (route.geometry.length === 0) {
+      return [];
+    }
+    return [{ geometry: route.geometry, sacScale: 'unknown' }];
+  }
+
+  return segments.filter(
+    (segment) => !segment.transit && segment.geometry.length > 0,
+  );
+}
+
+/** Geometry used for distance / elevation stats (transit hops omitted). */
+export function countedRouteGeometry(route: SavedRoute): [number, number][] {
+  const geometry: [number, number][] = [];
+
+  for (const segment of countedRouteSegments(route)) {
+    for (const point of segment.geometry) {
+      const last = geometry.at(-1);
+      if (last && last[0] === point[0] && last[1] === point[1]) {
+        continue;
+      }
+      geometry.push(point);
+    }
+  }
+
+  return geometry;
+}
 
 export function totalRouteLengthKm(geometry: [number, number][]): number {
   let total = 0;
@@ -31,62 +69,78 @@ export function totalRouteLengthKm(geometry: [number, number][]): number {
   return total;
 }
 
+export function countedRouteLengthKm(route: SavedRoute): number {
+  return countedRouteSegments(route).reduce(
+    (sum, segment) => sum + totalRouteLengthKm(segment.geometry),
+    0,
+  );
+}
+
 /**
- * Sample the full route at roughly equal distance intervals.
- * Spacing grows for long routes so we never burn the sample budget on the start only.
+ * Sample counted (non-transit) route parts at roughly equal distance intervals.
+ * Parts are concatenated on the distance axis without counting gaps between them.
  */
-export function sampleRouteGeometry(
-  geometry: [number, number][],
+export function sampleCountedRoute(
+  route: SavedRoute,
   maxSamples = DEFAULT_MAX_SAMPLES,
   minSpacingKm = DEFAULT_MIN_SAMPLE_SPACING_KM,
 ): ProfileSample[] {
-  if (geometry.length === 0) {
+  const parts = countedRouteSegments(route);
+  if (parts.length === 0) {
     return [];
   }
 
-  if (geometry.length === 1) {
-    return [{ lat: geometry[0][0], lng: geometry[0][1], distanceKm: 0 }];
-  }
-
-  const totalKm = totalRouteLengthKm(geometry);
+  const totalKm = countedRouteLengthKm(route);
   if (totalKm === 0) {
-    return [{ lat: geometry[0][0], lng: geometry[0][1], distanceKm: 0 }];
+    const first = parts[0].geometry[0];
+    return [{ lat: first[0], lng: first[1], distanceKm: 0 }];
   }
 
   const sampleBudget = Math.max(2, maxSamples);
   const spacingKm = Math.max(minSpacingKm, totalKm / (sampleBudget - 1));
-  const samples: ProfileSample[] = [
-    { lat: geometry[0][0], lng: geometry[0][1], distanceKm: 0 },
-  ];
-
-  let nextSampleAt = spacingKm;
+  const samples: ProfileSample[] = [];
   let cumulativeKm = 0;
+  let nextSampleAt = 0;
 
-  for (let i = 1; i < geometry.length; i++) {
-    const [lat1, lng1] = geometry[i - 1];
-    const [lat2, lng2] = geometry[i];
-    const segmentKm = haversineKm(lat1, lng1, lat2, lng2);
-
-    if (segmentKm === 0) {
+  for (const part of parts) {
+    const geometry = part.geometry;
+    if (geometry.length === 0) {
       continue;
     }
 
-    while (nextSampleAt < cumulativeKm + segmentKm - 1e-9 && samples.length < sampleBudget - 1) {
-      const t = (nextSampleAt - cumulativeKm) / segmentKm;
-      samples.push({
-        lat: lat1 + (lat2 - lat1) * t,
-        lng: lng1 + (lng2 - lng1) * t,
-        distanceKm: nextSampleAt,
-      });
-      nextSampleAt += spacingKm;
+    if (samples.length === 0) {
+      samples.push({ lat: geometry[0][0], lng: geometry[0][1], distanceKm: 0 });
+      nextSampleAt = spacingKm;
     }
 
-    cumulativeKm += segmentKm;
+    for (let i = 1; i < geometry.length; i++) {
+      const [lat1, lng1] = geometry[i - 1];
+      const [lat2, lng2] = geometry[i];
+      const segmentKm = haversineKm(lat1, lng1, lat2, lng2);
+
+      if (segmentKm === 0) {
+        continue;
+      }
+
+      while (nextSampleAt < cumulativeKm + segmentKm - 1e-9 && samples.length < sampleBudget - 1) {
+        const t = (nextSampleAt - cumulativeKm) / segmentKm;
+        samples.push({
+          lat: lat1 + (lat2 - lat1) * t,
+          lng: lng1 + (lng2 - lng1) * t,
+          distanceKm: nextSampleAt,
+        });
+        nextSampleAt += spacingKm;
+      }
+
+      cumulativeKm += segmentKm;
+    }
   }
 
-  const last = geometry[geometry.length - 1];
+  const lastPart = parts[parts.length - 1].geometry;
+  const last = lastPart[lastPart.length - 1];
   const lastSample = samples[samples.length - 1];
   if (
+    !lastSample ||
     Math.abs(lastSample.distanceKm - cumulativeKm) > 1e-6 ||
     lastSample.lat !== last[0] ||
     lastSample.lng !== last[1]
@@ -97,17 +151,79 @@ export function sampleRouteGeometry(
   return samples;
 }
 
+export function sampleRouteGeometry(
+  geometry: [number, number][],
+  maxSamples = DEFAULT_MAX_SAMPLES,
+  minSpacingKm = DEFAULT_MIN_SAMPLE_SPACING_KM,
+): ProfileSample[] {
+  return sampleCountedRoute(
+    {
+      id: '',
+      name: '',
+      createdAt: '',
+      marks: { hike: false, photo: false, text: false },
+      waypoints: [],
+      geometry,
+    },
+    maxSamples,
+    minSpacingKm,
+  );
+}
+
+export function routeElevationChange(
+  samples: ProfileSample[],
+  noiseThresholdM = ELEVATION_NOISE_THRESHOLD_M,
+): RouteElevationChange {
+  let ascentM = 0;
+  let descentM = 0;
+
+  for (let i = 1; i < samples.length; i++) {
+    const prev = samples[i - 1].elevation;
+    const next = samples[i].elevation;
+    if (prev == null || next == null || !Number.isFinite(prev) || !Number.isFinite(next)) {
+      continue;
+    }
+
+    const delta = next - prev;
+    if (Math.abs(delta) < noiseThresholdM) {
+      continue;
+    }
+    if (delta > 0) {
+      ascentM += delta;
+    } else {
+      descentM += -delta;
+    }
+  }
+
+  return { ascentM, descentM };
+}
+
 export function distanceAlongRoute(
   geometry: [number, number][],
   lat: number,
   lng: number,
   minDistanceKm = 0,
 ): number {
-  if (geometry.length === 0) {
-    return 0;
-  }
+  return distanceAlongParts([geometry], lat, lng, minDistanceKm);
+}
 
-  if (geometry.length === 1) {
+export function distanceAlongCountedRoute(
+  route: SavedRoute,
+  lat: number,
+  lng: number,
+  minDistanceKm = 0,
+): number {
+  const parts = countedRouteSegments(route).map((segment) => segment.geometry);
+  return distanceAlongParts(parts, lat, lng, minDistanceKm);
+}
+
+function distanceAlongParts(
+  parts: [number, number][][],
+  lat: number,
+  lng: number,
+  minDistanceKm = 0,
+): number {
+  if (parts.length === 0) {
     return 0;
   }
 
@@ -115,23 +231,37 @@ export function distanceAlongRoute(
   let bestOffsetKm = Infinity;
   let cumulativeKm = 0;
 
-  for (let i = 1; i < geometry.length; i++) {
-    const [lat1, lng1] = geometry[i - 1];
-    const [lat2, lng2] = geometry[i];
-    const segmentKm = haversineKm(lat1, lng1, lat2, lng2);
-    const projection = projectPointOntoSegment(lat, lng, lat1, lng1, lat2, lng2, segmentKm);
-    const alongKm = cumulativeKm + projection.alongKm;
-
-    // Prefer projections at/after minDistance so ordered waypoints stay monotonic on loops.
-    if (alongKm + 1e-6 >= minDistanceKm && projection.offsetKm < bestOffsetKm) {
-      bestOffsetKm = projection.offsetKm;
-      bestDistanceKm = alongKm;
+  for (const geometry of parts) {
+    if (geometry.length === 0) {
+      continue;
     }
-    cumulativeKm += segmentKm;
+
+    if (geometry.length === 1) {
+      const offsetKm = haversineKm(lat, lng, geometry[0][0], geometry[0][1]);
+      if (cumulativeKm + 1e-6 >= minDistanceKm && offsetKm < bestOffsetKm) {
+        bestOffsetKm = offsetKm;
+        bestDistanceKm = cumulativeKm;
+      }
+      continue;
+    }
+
+    for (let i = 1; i < geometry.length; i++) {
+      const [lat1, lng1] = geometry[i - 1];
+      const [lat2, lng2] = geometry[i];
+      const segmentKm = haversineKm(lat1, lng1, lat2, lng2);
+      const projection = projectPointOntoSegment(lat, lng, lat1, lng1, lat2, lng2, segmentKm);
+      const alongKm = cumulativeKm + projection.alongKm;
+
+      if (alongKm + 1e-6 >= minDistanceKm && projection.offsetKm < bestOffsetKm) {
+        bestOffsetKm = projection.offsetKm;
+        bestDistanceKm = alongKm;
+      }
+      cumulativeKm += segmentKm;
+    }
   }
 
   if (bestOffsetKm === Infinity) {
-    return distanceAlongRoute(geometry, lat, lng, 0);
+    return distanceAlongParts(parts, lat, lng, 0);
   }
 
   return bestDistanceKm;
@@ -181,17 +311,28 @@ export function buildRouteMarkers(
   route: SavedRoute,
   huts: Hut[],
 ): RouteMarkerOnProfile[] {
-  const geometry = route.geometry;
+  const parts = countedRouteSegments(route).map((segment) => segment.geometry);
   const waypointMarkers: RouteMarkerOnProfile[] = [];
   let previousDistanceKm = 0;
 
-  route.waypoints.forEach((waypoint, index) => {
-    const marker = waypointToMarker(waypoint, index + 1, geometry, previousDistanceKm);
+  for (const waypoint of countedWaypoints(route)) {
+    const marker = waypointToMarker(
+      waypoint.waypoint,
+      waypoint.displayIndex,
+      parts,
+      previousDistanceKm,
+    );
     previousDistanceKm = marker.distanceKm;
     waypointMarkers.push(marker);
-  });
+  }
 
-  const hutMarkers = hutsNearRoute(geometry, huts).map((hut) => hutToMarker(hut, geometry));
+  const hutMarkers = hutsNearRoute(route.geometry, huts).map((hut) => ({
+    id: hut.id,
+    label: hut.name,
+    distanceKm: distanceAlongParts(parts, hut.lat, hut.lng),
+    elevation: hut.elevation,
+    kind: 'hut' as const,
+  }));
   return [...waypointMarkers, ...hutMarkers].sort((a, b) => a.distanceKm - b.distanceKm);
 }
 
@@ -231,27 +372,25 @@ export function interpolateElevationAtDistance(
   return undefined;
 }
 
+function countedWaypoints(
+  route: SavedRoute,
+): { waypoint: Waypoint; displayIndex: number }[] {
+  return route.waypoints
+    .map((waypoint, index) => ({ waypoint, displayIndex: index + 1 }))
+    .filter(({ waypoint }, index) => index === 0 || waypoint.link !== 'transit');
+}
+
 function waypointToMarker(
   waypoint: Waypoint,
   index: number,
-  geometry: [number, number][],
+  parts: [number, number][][],
   minDistanceKm: number,
 ): RouteMarkerOnProfile {
   return {
     id: waypoint.id,
     label: `Waypoint ${index}`,
-    distanceKm: distanceAlongRoute(geometry, waypoint.lat, waypoint.lng, minDistanceKm),
+    distanceKm: distanceAlongParts(parts, waypoint.lat, waypoint.lng, minDistanceKm),
     kind: 'waypoint',
-  };
-}
-
-function hutToMarker(hut: Hut, geometry: [number, number][]): RouteMarkerOnProfile {
-  return {
-    id: hut.id,
-    label: hut.name,
-    distanceKm: distanceAlongRoute(geometry, hut.lat, hut.lng),
-    elevation: hut.elevation,
-    kind: 'hut',
   };
 }
 

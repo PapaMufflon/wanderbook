@@ -1,8 +1,18 @@
 import { Injectable, signal } from '@angular/core';
 import { API_BASE } from '../api-base';
-import { SavedRoute } from '../models/route.model';
+import {
+  compareRoutesByMarks,
+  isWaypointLink,
+  normalizeRouteMarks,
+  SavedRoute,
+  isRouteMarks,
+} from '../models/route.model';
 
 const STORAGE_KEY = 'wanderbook.map.routes';
+
+function sortRoutes(routes: SavedRoute[]): SavedRoute[] {
+  return [...routes].sort(compareRoutesByMarks);
+}
 
 @Injectable({ providedIn: 'root' })
 export class SavedRoutesService {
@@ -88,7 +98,7 @@ export class SavedRoutesService {
         routes = await this.migrateFromLocalStorage();
       }
 
-      this.routes.set(routes);
+      this.routes.set(sortRoutes(routes));
     } catch (err) {
       this.routes.set([]);
       this.error.set(err instanceof Error ? err.message : 'Failed to load routes');
@@ -141,13 +151,65 @@ export class SavedRoutesService {
       return false;
     }
 
-    const route = value as SavedRoute;
-    return (
+    const route = value as SavedRoute & { status?: unknown; marks?: unknown };
+    const hasRequired =
       typeof route.id === 'string' &&
       typeof route.name === 'string' &&
       Array.isArray(route.waypoints) &&
       Array.isArray(route.geometry) &&
-      typeof route.createdAt === 'string'
-    );
+      typeof route.createdAt === 'string';
+
+    if (!hasRequired) {
+      return false;
+    }
+
+    if (route.marks !== undefined && !isRouteMarks(route.marks)) {
+      return false;
+    }
+
+    const legacyStatuses = new Set(['hike', 'photos', 'text', 'done']);
+    if (
+      route.status !== undefined &&
+      !legacyStatuses.has(route.status as string) &&
+      route.marks === undefined
+    ) {
+      return false;
+    }
+
+    if (route.imageFolder !== undefined) {
+      if (typeof route.imageFolder !== 'string' || route.imageFolder.trim() === '') {
+        return false;
+      }
+    }
+
+    route.marks = normalizeRouteMarks(route);
+    delete (route as { status?: unknown }).status;
+
+    for (const waypoint of route.waypoints) {
+      if (!waypoint || typeof waypoint !== 'object') {
+        return false;
+      }
+      const point = waypoint as { link?: unknown };
+      if (point.link !== undefined && !isWaypointLink(point.link)) {
+        return false;
+      }
+      if (point.link === 'hike') {
+        delete point.link;
+      }
+    }
+
+    if (Array.isArray(route.segments)) {
+      for (const segment of route.segments) {
+        if (!segment || typeof segment !== 'object') {
+          return false;
+        }
+        const seg = segment as { transit?: unknown };
+        if (seg.transit !== undefined && typeof seg.transit !== 'boolean') {
+          return false;
+        }
+      }
+    }
+
+    return true;
   }
 }

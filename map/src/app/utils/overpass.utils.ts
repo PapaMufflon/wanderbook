@@ -6,8 +6,12 @@ export const OVERPASS_ENDPOINTS = [
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
 ] as const;
 
+/** Highways typically usable on foot (paths + quiet roads + valley approaches). */
 export const ROUTABLE_HIGHWAY_REGEX =
-  '^(footway|path|pedestrian|steps|track|residential|living_street|unclassified|service|tertiary)$';
+  '^(footway|path|pedestrian|steps|track|bridleway|cycleway|residential|living_street|unclassified|service|tertiary|secondary)$';
+
+/** Explicit foot access — catches primary/etc. and private tracks that still allow walking. */
+export const FOOT_ALLOWED_REGEX = '^(yes|designated|permissive)$';
 
 export function boundsToOverpassBbox(bounds: MapBounds): string {
   const south = roundCoord(bounds.south);
@@ -21,7 +25,10 @@ export function buildRoadsQuery(bounds: MapBounds): string {
   const bbox = boundsToOverpassBbox(bounds);
   return `
 [out:json][timeout:60];
-way["highway"~"${ROUTABLE_HIGHWAY_REGEX}"]["access"!~"private|no"](${bbox});
+(
+  way["highway"~"${ROUTABLE_HIGHWAY_REGEX}"]["access"!~"private|no"](${bbox});
+  way["highway"]["foot"~"${FOOT_ALLOWED_REGEX}"](${bbox});
+);
 out geom tags;
 `.trim();
 }

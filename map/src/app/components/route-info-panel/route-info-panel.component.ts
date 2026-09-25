@@ -2,6 +2,7 @@ import {
   AfterViewInit,
   Component,
   ElementRef,
+  HostListener,
   OnDestroy,
   ViewChild,
   effect,
@@ -10,18 +11,27 @@ import {
   output,
   signal,
 } from '@angular/core';
+import { API_BASE } from '../../api-base';
 import { Hut } from '../../models/hut.model';
-import { SavedRoute } from '../../models/route.model';
+import { RouteMarks, SavedRoute } from '../../models/route.model';
 import { ElevationService } from '../../services/elevation.service';
 import { SavedRoutesService } from '../../services/saved-routes.service';
 import {
   ProfileSample,
   RouteMarkerOnProfile,
   buildRouteMarkers,
+  countedRouteLengthKm,
   interpolateElevationAtDistance,
-  sampleRouteGeometry,
-  totalRouteLengthKm,
+  routeElevationChange,
+  sampleCountedRoute,
 } from '../../utils/route-profile.utils';
+import { RouteMarksComponent } from '../route-marks/route-marks.component';
+
+interface RouteImageItem {
+  name: string;
+  url: string;
+  kind: 'image' | 'video' | 'raw';
+}
 
 interface ChartLayout {
   width: number;
@@ -64,6 +74,7 @@ interface ChartMarkerLabel {
 
 @Component({
   selector: 'app-route-info-panel',
+  imports: [RouteMarksComponent],
   templateUrl: './route-info-panel.component.html',
   styleUrl: './route-info-panel.component.scss',
 })
@@ -81,21 +92,39 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
   @ViewChild('nameInput')
   private nameInput?: ElementRef<HTMLInputElement>;
 
+  @ViewChild('folderInput')
+  private folderInput?: ElementRef<HTMLInputElement>;
+
   private readonly elevationService = inject(ElevationService);
   private readonly savedRoutes = inject(SavedRoutesService);
   private readonly resizeObserver = new ResizeObserver(() => this.updateChartLayout());
   private loadGeneration = 0;
+  private imagesLoadGeneration = 0;
   private profileRouteKey: string | null = null;
   private renaming = false;
+  private savingFolder = false;
+  protected savingMarks = false;
 
   protected readonly loading = signal(true);
   protected readonly error = signal<string | null>(null);
-  protected readonly editingName = signal(false);
+  protected readonly nameFocused = signal(false);
   protected readonly draftName = signal('');
   protected readonly renameError = signal<string | null>(null);
+  protected readonly folderFocused = signal(false);
+  protected readonly draftFolder = signal('');
+  protected readonly folderError = signal<string | null>(null);
+  protected readonly marksError = signal<string | null>(null);
+  protected readonly imagesLoading = signal(false);
+  protected readonly imagesError = signal<string | null>(null);
+  protected readonly images = signal<RouteImageItem[]>([]);
+  protected readonly lightboxUrl = signal<string | null>(null);
+  protected readonly lightboxName = signal<string | null>(null);
+  protected readonly lightboxKind = signal<'image' | 'video' | 'raw' | null>(null);
   protected readonly profileSamples = signal<ProfileSample[]>([]);
   protected readonly routeMarkers = signal<RouteMarkerOnProfile[]>([]);
   protected readonly totalKm = signal(0);
+  protected readonly ascentM = signal(0);
+  protected readonly descentM = signal(0);
   protected readonly chartLayout = signal<ChartLayout>({
     width: 640,
     height: 180,
@@ -115,6 +144,25 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
       const route = this.route();
       const huts = this.huts();
       void this.loadProfile(route, huts);
+    });
+
+    effect(() => {
+      const name = this.route().name;
+      if (!this.nameFocused()) {
+        this.draftName.set(name);
+      }
+    });
+
+    effect(() => {
+      const folder = this.route().imageFolder ?? '';
+      if (!this.folderFocused()) {
+        this.draftFolder.set(folder);
+      }
+    });
+
+    effect(() => {
+      const route = this.route();
+      void this.loadImages(route.id, route.imageFolder);
     });
 
     effect(() => {
@@ -143,6 +191,10 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
     return `${distanceKm.toFixed(1)} km`;
   }
 
+  protected formatElevationM(meters: number): string {
+    return `${Math.round(meters)} m`;
+  }
+
   protected chartAriaLabel(): string {
     const huts = this.routeMarkers().filter((marker) => marker.kind === 'hut');
     if (huts.length === 0) {
@@ -155,18 +207,9 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
     this.closed.emit();
   }
 
-  protected startNameEdit(): void {
-    this.draftName.set(this.route().name);
+  protected onNameFocus(): void {
+    this.nameFocused.set(true);
     this.renameError.set(null);
-    this.editingName.set(true);
-    queueMicrotask(() => {
-      const input = this.nameInput?.nativeElement;
-      if (!input) {
-        return;
-      }
-      input.focus();
-      input.select();
-    });
   }
 
   protected onDraftNameInput(event: Event): void {
@@ -177,29 +220,34 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
   protected onNameKeydown(event: KeyboardEvent): void {
     if (event.key === 'Enter') {
       event.preventDefault();
-      void this.commitNameEdit();
+      this.nameInput?.nativeElement.blur();
       return;
     }
     if (event.key === 'Escape') {
       event.preventDefault();
       this.cancelNameEdit();
+      this.nameInput?.nativeElement.blur();
     }
   }
 
   protected cancelNameEdit(): void {
-    this.editingName.set(false);
+    this.draftName.set(this.route().name);
+    this.nameFocused.set(false);
     this.renameError.set(null);
   }
 
   protected async commitNameEdit(): Promise<void> {
-    if (!this.editingName() || this.renaming) {
+    if (this.renaming) {
       return;
     }
+
+    this.nameFocused.set(false);
 
     const name = this.draftName().trim();
     const current = this.route();
     if (!name || name === current.name) {
-      this.cancelNameEdit();
+      this.draftName.set(current.name);
+      this.renameError.set(null);
       return;
     }
 
@@ -207,11 +255,192 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
     this.renameError.set(null);
     try {
       await this.savedRoutes.updateRoute({ ...current, name });
-      this.editingName.set(false);
     } catch (err) {
       this.renameError.set(err instanceof Error ? err.message : 'Failed to rename route');
+      this.draftName.set(current.name);
     } finally {
       this.renaming = false;
+    }
+  }
+
+  protected onFolderFocus(): void {
+    this.folderFocused.set(true);
+    this.folderError.set(null);
+  }
+
+  protected onDraftFolderInput(event: Event): void {
+    const target = event.target as HTMLInputElement;
+    this.draftFolder.set(target.value);
+  }
+
+  protected onFolderKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      this.folderInput?.nativeElement.blur();
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      this.cancelFolderEdit();
+      this.folderInput?.nativeElement.blur();
+    }
+  }
+
+  protected cancelFolderEdit(): void {
+    this.draftFolder.set(this.route().imageFolder ?? '');
+    this.folderFocused.set(false);
+    this.folderError.set(null);
+  }
+
+  protected async commitFolderEdit(): Promise<void> {
+    if (this.savingFolder) {
+      return;
+    }
+
+    this.folderFocused.set(false);
+
+    const folder = this.draftFolder().trim();
+    const current = this.route();
+    const currentFolder = current.imageFolder ?? '';
+    if (folder === currentFolder) {
+      this.draftFolder.set(currentFolder);
+      this.folderError.set(null);
+      return;
+    }
+
+    this.savingFolder = true;
+    this.folderError.set(null);
+    try {
+      const next: SavedRoute = { ...current };
+      if (folder) {
+        next.imageFolder = folder;
+      } else {
+        delete next.imageFolder;
+      }
+      await this.savedRoutes.updateRoute(next);
+    } catch (err) {
+      this.folderError.set(err instanceof Error ? err.message : 'Failed to update image folder');
+      this.draftFolder.set(currentFolder);
+    } finally {
+      this.savingFolder = false;
+    }
+  }
+
+  protected currentMarks(): RouteMarks {
+    return this.route().marks;
+  }
+
+  protected async onMarksChange(marks: RouteMarks): Promise<void> {
+    if (this.savingMarks) {
+      return;
+    }
+
+    const current = this.route();
+    const previous = current.marks;
+    if (
+      marks.hike === previous.hike &&
+      marks.photo === previous.photo &&
+      marks.text === previous.text
+    ) {
+      this.marksError.set(null);
+      return;
+    }
+
+    this.savingMarks = true;
+    this.marksError.set(null);
+    try {
+      await this.savedRoutes.updateRoute({ ...current, marks });
+    } catch (err) {
+      this.marksError.set(err instanceof Error ? err.message : 'Failed to update marks');
+    } finally {
+      this.savingMarks = false;
+    }
+  }
+
+  protected openLightbox(image: RouteImageItem): void {
+    this.lightboxUrl.set(image.url);
+    this.lightboxName.set(image.name);
+    this.lightboxKind.set(image.kind);
+  }
+
+  protected closeLightbox(): void {
+    this.lightboxUrl.set(null);
+    this.lightboxName.set(null);
+    this.lightboxKind.set(null);
+  }
+
+  protected lightboxDownloadUrl(): string | null {
+    const url = this.lightboxUrl();
+    if (!url || this.lightboxKind() !== 'raw') {
+      return null;
+    }
+    const sep = url.includes('?') ? '&' : '?';
+    return `${url}${sep}download=1`;
+  }
+
+  @HostListener('document:keydown.escape')
+  protected onDocumentEscape(): void {
+    if (this.lightboxUrl()) {
+      this.closeLightbox();
+    }
+  }
+
+  private async loadImages(routeId: string, imageFolder: string | undefined): Promise<void> {
+    const generation = ++this.imagesLoadGeneration;
+    this.closeLightbox();
+
+    if (!imageFolder?.trim()) {
+      this.images.set([]);
+      this.imagesError.set(null);
+      this.imagesLoading.set(false);
+      return;
+    }
+
+    this.imagesLoading.set(true);
+    this.imagesError.set(null);
+
+    try {
+      const response = await fetch(`${API_BASE}/routes/${encodeURIComponent(routeId)}/images`);
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(body?.error ?? `Failed to load images (${response.status})`);
+      }
+
+      const parsed = (await response.json()) as unknown;
+      if (!Array.isArray(parsed)) {
+        throw new Error('Invalid images response');
+      }
+
+      const items: RouteImageItem[] = [];
+      for (const entry of parsed) {
+        if (!entry || typeof entry !== 'object') {
+          continue;
+        }
+        const item = entry as Partial<RouteImageItem>;
+        if (typeof item.name !== 'string' || typeof item.url !== 'string') {
+          continue;
+        }
+        const kind =
+          item.kind === 'image' || item.kind === 'video' || item.kind === 'raw'
+            ? item.kind
+            : 'image';
+        items.push({ name: item.name, url: item.url, kind });
+      }
+
+      if (generation !== this.imagesLoadGeneration) {
+        return;
+      }
+      this.images.set(items);
+    } catch (err) {
+      if (generation !== this.imagesLoadGeneration) {
+        return;
+      }
+      this.images.set([]);
+      this.imagesError.set(err instanceof Error ? err.message : 'Failed to load images');
+    } finally {
+      if (generation === this.imagesLoadGeneration) {
+        this.imagesLoading.set(false);
+      }
     }
   }
 
@@ -219,12 +448,12 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
     const routeKey = profileRouteKey(route);
     if (routeKey !== this.profileRouteKey) {
       this.cancelNameEdit();
+      this.cancelFolderEdit();
     }
 
-    const geometry = route.geometry;
     const markers = buildRouteMarkers(route, huts);
     this.routeMarkers.set(markers);
-    this.totalKm.set(totalRouteLengthKm(geometry));
+    this.totalKm.set(countedRouteLengthKm(route));
 
     if (routeKey === this.profileRouteKey) {
       return;
@@ -234,15 +463,17 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
     const generation = ++this.loadGeneration;
     this.loading.set(true);
     this.error.set(null);
+    this.ascentM.set(0);
+    this.descentM.set(0);
 
-    if (geometry.length < 2) {
+    const samples = sampleCountedRoute(route);
+    if (samples.length < 2) {
       this.profileSamples.set([]);
       this.loading.set(false);
       return;
     }
 
     try {
-      const samples = sampleRouteGeometry(geometry);
       const elevations = await this.elevationService.fetchElevations(samples);
       if (generation !== this.loadGeneration) {
         return;
@@ -254,6 +485,9 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
       }));
 
       this.profileSamples.set(enriched);
+      const change = routeElevationChange(enriched);
+      this.ascentM.set(change.ascentM);
+      this.descentM.set(change.descentM);
     } catch (err) {
       if (generation !== this.loadGeneration) {
         return;
@@ -407,8 +641,13 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
 }
 
 function profileRouteKey(route: SavedRoute): string {
-  const waypointKey = route.waypoints.map((waypoint) => `${waypoint.id}:${waypoint.lat},${waypoint.lng}`).join(';');
-  return `${route.id}|${route.geometry.length}|${waypointKey}`;
+  const waypointKey = route.waypoints
+    .map((waypoint) => `${waypoint.id}:${waypoint.lat},${waypoint.lng}:${waypoint.link ?? 'hike'}`)
+    .join(';');
+  const segmentKey = (route.segments ?? [])
+    .map((segment) => `${segment.geometry.length}:${segment.transit ? 't' : 'h'}`)
+    .join(';');
+  return `${route.id}|${route.geometry.length}|${waypointKey}|${segmentKey}`;
 }
 
 function formatAxisDistanceKm(distanceKm: number): string {

@@ -19,7 +19,7 @@ import {
   HutGeoJsonCollection,
   HutType,
 } from '../../models/hut.model';
-import { SavedRoute, RouteSegment } from '../../models/route.model';
+import { RouteMarks, RouteSegment, SavedRoute, WaypointLink } from '../../models/route.model';
 import {
   SacScale,
   TrailGeoJsonCollection,
@@ -36,6 +36,7 @@ import { midpoint } from '../../utils/geo.utils';
 import { getRouteSegmentColor, SAC_COLORS } from '../../utils/sac-colors';
 import { MapProgressOverlayComponent } from '../map-progress-overlay/map-progress-overlay.component';
 import { RouteInfoPanelComponent } from '../route-info-panel/route-info-panel.component';
+import { RouteMarksComponent } from '../route-marks/route-marks.component';
 import { API_BASE } from '../../api-base';
 import { createHutMarkerIcon } from './hut-marker.icon';
 
@@ -50,7 +51,6 @@ const TRAIL_FETCH_DEBOUNCE_MS = 350;
 const ROUTE_BOUNDS_PADDING = 0.15;
 const ROAD_OVERLAY_COLOR = '#94a3b8';
 const MEASURE_COLOR = '#111827';
-const SAVED_ROUTE_COLORS = ['#2563eb', '#059669', '#d97706', '#7c3aed', '#db2777'];
 const ROUTE_LINE_WEIGHT = 6;
 const ROUTE_LINE_WEIGHT_SELECTED = 8;
 /** Very low zoom (≤6) — chunky enough to spot routes region-wide. */
@@ -62,6 +62,8 @@ const ROUTE_LINE_WEIGHT_OVERVIEW_SELECTED = 18;
 const ROUTE_WEIGHT_ZOOM_FAR = 6;
 const ROUTE_WEIGHT_ZOOM_OVERVIEW = 8;
 const ROUTE_WEIGHT_ZOOM_DETAIL = 14;
+/** Light halo drawn under the SAC-colored stroke so it separates from the same-colored trail net. */
+const ROUTE_CASING_COLOR = '#ffffff';
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
@@ -90,25 +92,10 @@ function routeLineWeight(zoom: number, selected: boolean): number {
   return lerp(overview, detail, t);
 }
 
-/** Unselected routes get more opacity when zoomed out so thick strokes don't wash out. */
-function routeLineOpacity(zoom: number, selected: boolean): number {
-  if (selected) {
-    return 0.95;
-  }
-  if (zoom <= ROUTE_WEIGHT_ZOOM_FAR) {
-    return 0.9;
-  }
-  if (zoom >= ROUTE_WEIGHT_ZOOM_DETAIL) {
-    return 0.55;
-  }
-  if (zoom <= ROUTE_WEIGHT_ZOOM_OVERVIEW) {
-    const t =
-      (zoom - ROUTE_WEIGHT_ZOOM_FAR) / (ROUTE_WEIGHT_ZOOM_OVERVIEW - ROUTE_WEIGHT_ZOOM_FAR);
-    return lerp(0.9, 0.8, t);
-  }
-  const t =
-    (zoom - ROUTE_WEIGHT_ZOOM_OVERVIEW) / (ROUTE_WEIGHT_ZOOM_DETAIL - ROUTE_WEIGHT_ZOOM_OVERVIEW);
-  return lerp(0.8, 0.55, t);
+/** Wider than the colored stroke. Scales up a little when the line itself is already thick. */
+function routeCasingWeight(lineWeight: number): number {
+  const halo = Math.max(4, Math.min(7, Math.round(lineWeight * 0.3)));
+  return lineWeight + halo;
 }
 
 interface IndexedTrail {
@@ -144,7 +131,7 @@ interface MapProgressState {
 
 @Component({
   selector: 'app-hut-map',
-  imports: [FormsModule, RouteInfoPanelComponent, MapProgressOverlayComponent],
+  imports: [FormsModule, RouteInfoPanelComponent, MapProgressOverlayComponent, RouteMarksComponent],
   templateUrl: './hut-map.component.html',
   styleUrl: './hut-map.component.scss',
 })
@@ -234,6 +221,7 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
   private clusterGroup?: L.MarkerClusterGroup;
   private trailPaneName = 'sacTrails';
   private roadPaneName = 'roadOverlay';
+  private routeCasingPaneName = 'routeCasing';
   private routePaneName = 'routeOverlay';
   /** Above hut markers (600) so endpoint waypoints on huts stay draggable. */
   private waypointPaneName = 'waypointOverlay';
@@ -307,6 +295,12 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
       this.savedRoutes.selectedRouteId();
       this.planner.editingRouteId();
       this.syncSavedRouteLayers();
+    });
+
+    effect(() => {
+      this.savedRoutes.selectedRouteId();
+      this.planner.planning();
+      this.invalidateMapSize();
     });
 
     effect(() => {
@@ -627,8 +621,41 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
     void this.savedRoutes.deleteRoute(routeId);
   }
 
-  protected getRouteColor(index: number): string {
-    return SAVED_ROUTE_COLORS[index % SAVED_ROUTE_COLORS.length];
+  protected async onRouteMarksChange(route: SavedRoute, marks: RouteMarks): Promise<void> {
+    try {
+      await this.savedRoutes.updateRoute({ ...route, marks });
+    } catch {
+      this.showMapNotice('Failed to update route marks.');
+    }
+  }
+
+  protected setNextLinkMode(mode: WaypointLink): void {
+    this.planner.setNextLinkMode(mode);
+  }
+
+  protected waypointIncomingLink(waypointId: string): WaypointLink {
+    const waypoints = this.planner.waypoints();
+    const index = waypoints.findIndex((waypoint) => waypoint.id === waypointId);
+    if (index <= 0) {
+      return 'hike';
+    }
+    return waypoints[index].link === 'transit' ? 'transit' : 'hike';
+  }
+
+  protected isFirstWaypoint(waypointId: string): boolean {
+    return this.planner.waypoints()[0]?.id === waypointId;
+  }
+
+  protected toggleWaypointLinkFromMenu(): void {
+    const menu = this.waypointContextMenu();
+    if (!menu || this.isFirstWaypoint(menu.waypointId)) {
+      return;
+    }
+
+    const next: WaypointLink =
+      this.waypointIncomingLink(menu.waypointId) === 'transit' ? 'hike' : 'transit';
+    this.planner.setWaypointLink(menu.waypointId, next);
+    this.closeWaypointContextMenu();
   }
 
   protected selectedRoute(): SavedRoute | null {
@@ -641,6 +668,12 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
 
   protected closeRouteInfo(): void {
     this.savedRoutes.selectRoute(null);
+  }
+
+  private invalidateMapSize(): void {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => this.map?.invalidateSize());
+    });
   }
 
   private initMap(): void {
@@ -666,6 +699,12 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
     const roadPane = this.map.getPane(this.roadPaneName);
     if (roadPane) {
       roadPane.style.zIndex = '340';
+    }
+
+    this.map.createPane(this.routeCasingPaneName);
+    const routeCasingPane = this.map.getPane(this.routeCasingPaneName);
+    if (routeCasingPane) {
+      routeCasingPane.style.zIndex = '440';
     }
 
     this.map.createPane(this.routePaneName);
@@ -1045,7 +1084,7 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
     this.draftRouteLayer.clearLayers();
     this.renderRouteSegments(this.draftRouteLayer, this.planner.segments(), {
       weight: ROUTE_LINE_WEIGHT,
-      opacity: 0.95,
+      opacity: 1,
       interactive: false,
     });
 
@@ -1167,10 +1206,19 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
     const selectedId = this.savedRoutes.selectedRouteId();
     const editingRouteId = this.planner.editingRouteId();
     const zoom = this.map?.getZoom() ?? DEFAULT_ZOOM;
+    const routes = [...this.savedRoutes.routes()].sort((a, b) => {
+      if (a.id === selectedId) {
+        return 1;
+      }
+      if (b.id === selectedId) {
+        return -1;
+      }
+      return 0;
+    });
 
-    this.savedRoutes.routes().forEach((route) => {
+    for (const route of routes) {
       if (route.id === editingRouteId) {
-        return;
+        continue;
       }
 
       const selected = route.id === selectedId;
@@ -1178,10 +1226,10 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
 
       this.renderRouteSegments(this.savedRouteLayer!, segments, {
         weight: routeLineWeight(zoom, selected),
-        opacity: routeLineOpacity(zoom, selected),
+        opacity: 1,
         tooltip: route.name,
       });
-    });
+    }
   }
 
   private getRouteSegments(route: SavedRoute): RouteSegment[] {
@@ -1206,15 +1254,29 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
         continue;
       }
 
+      const dashArray = segment.transit ? '8 8' : undefined;
+      const casing = L.polyline(segment.geometry, {
+        pane: this.routeCasingPaneName,
+        color: ROUTE_CASING_COLOR,
+        weight: routeCasingWeight(options.weight),
+        opacity: 1,
+        dashArray,
+        lineCap: 'round',
+        lineJoin: 'round',
+        interactive: false,
+      });
       const polyline = L.polyline(segment.geometry, {
         pane: this.routePaneName,
-        color: getRouteSegmentColor(segment.sacScale),
+        color: getRouteSegmentColor(segment.sacScale, segment.transit === true),
         weight: options.weight,
         opacity: options.opacity,
+        dashArray,
         lineCap: 'round',
         lineJoin: 'round',
         interactive: options.interactive !== false,
       });
+
+      layer.addLayer(casing);
 
       if (options.tooltip) {
         polyline.bindTooltip(options.tooltip, { sticky: true });

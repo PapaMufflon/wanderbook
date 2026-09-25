@@ -3,8 +3,12 @@ import { Hut } from '../models/hut.model';
 import { SavedRoute } from '../models/route.model';
 import {
   buildRouteMarkers,
+  countedRouteGeometry,
+  countedRouteLengthKm,
   distanceAlongRoute,
   hutsNearRoute,
+  routeElevationChange,
+  sampleCountedRoute,
   sampleRouteGeometry,
   totalRouteLengthKm,
 } from './route-profile.utils';
@@ -61,6 +65,7 @@ describe('route-profile.utils', () => {
       id: 'loop',
       name: 'Loop',
       createdAt: '2026-01-01T00:00:00.000Z',
+      marks: { hike: false, photo: false, text: false },
       waypoints: [
         { id: 'wp-1', lat: 47.0, lng: 12.0 },
         { id: 'wp-2', lat: 47.02, lng: 12.0 },
@@ -101,6 +106,7 @@ describe('route-profile.utils', () => {
       id: 'route-1',
       name: 'Test',
       createdAt: '2026-01-01T00:00:00.000Z',
+      marks: { hike: false, photo: false, text: false },
       waypoints: [
         { id: 'wp-1', lat: 47.0, lng: 12.0 },
         { id: 'wp-2', lat: 47.02, lng: 12.02 },
@@ -123,5 +129,79 @@ describe('route-profile.utils', () => {
     expect(markers[0].kind).toBe('waypoint');
     expect(markers[markers.length - 1].kind).toBe('waypoint');
     expect(distanceAlongRoute(geometry, 47.01, 12.01)).toBeGreaterThan(0);
+  });
+
+  it('sums ascent and descent while ignoring small DEM noise', () => {
+    const change = routeElevationChange([
+      { lat: 47, lng: 12, distanceKm: 0, elevation: 1000 },
+      { lat: 47, lng: 12, distanceKm: 0.1, elevation: 1001 },
+      { lat: 47, lng: 12, distanceKm: 0.2, elevation: 1100 },
+      { lat: 47, lng: 12, distanceKm: 0.3, elevation: 1099 },
+      { lat: 47, lng: 12, distanceKm: 0.4, elevation: 1000 },
+    ]);
+
+    // 1000→1001 and 1100→1099 ignored; 1001→1100 = 99; 1099→1000 = 99
+    expect(change.ascentM).toBeCloseTo(99, 5);
+    expect(change.descentM).toBeCloseTo(99, 5);
+  });
+
+  it('excludes transit segments from counted length and elevation change', () => {
+    const hikeA: [number, number][] = [
+      [47.0, 12.0],
+      [47.01, 12.0],
+    ];
+    const transit: [number, number][] = [
+      [47.01, 12.0],
+      [47.05, 12.0],
+    ];
+    const hikeB: [number, number][] = [
+      [47.05, 12.0],
+      [47.06, 12.0],
+    ];
+
+    const route: SavedRoute = {
+      id: 'mixed',
+      name: 'Mixed',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      marks: { hike: false, photo: false, text: false },
+      waypoints: [
+        { id: 'wp-1', lat: 47.0, lng: 12.0 },
+        { id: 'wp-2', lat: 47.01, lng: 12.0 },
+        { id: 'wp-3', lat: 47.05, lng: 12.0, link: 'transit' },
+        { id: 'wp-4', lat: 47.06, lng: 12.0 },
+      ],
+      geometry: [...hikeA, transit[1], hikeB[1]],
+      segments: [
+        { geometry: hikeA, sacScale: 'T2' },
+        { geometry: transit, sacScale: 'unknown', transit: true },
+        { geometry: hikeB, sacScale: 'T2' },
+      ],
+    };
+
+    expect(countedRouteLengthKm(route)).toBeCloseTo(
+      totalRouteLengthKm(hikeA) + totalRouteLengthKm(hikeB),
+      5,
+    );
+    expect(countedRouteLengthKm(route)).toBeLessThan(totalRouteLengthKm(route.geometry));
+
+    const counted = countedRouteGeometry(route);
+    expect(counted).toEqual([
+      [47.0, 12.0],
+      [47.01, 12.0],
+      [47.05, 12.0],
+      [47.06, 12.0],
+    ]);
+
+    const samples = sampleCountedRoute(route).map((sample, index) => ({
+      ...sample,
+      elevation: 1000 + index * 10,
+    }));
+    expect(samples[samples.length - 1].distanceKm).toBeCloseTo(countedRouteLengthKm(route), 5);
+    const change = routeElevationChange(samples);
+    expect(change.ascentM).toBeGreaterThan(0);
+    expect(change.descentM).toBe(0);
+
+    const markers = buildRouteMarkers(route, []).filter((marker) => marker.kind === 'waypoint');
+    expect(markers.map((marker) => marker.id)).toEqual(['wp-1', 'wp-2', 'wp-4']);
   });
 });

@@ -51,6 +51,24 @@
         @if (planner.statusMessage()) {
           <p class="planner-toolbar__status">{{ planner.statusMessage() }}</p>
         }
+        <div class="planner-toolbar__link-mode" role="group" aria-label="Next hop type">
+          <button
+            type="button"
+            class="planner-toolbar__btn"
+            [class.planner-toolbar__btn--active]="planner.nextLinkMode() === 'hike'"
+            (click)="setNextLinkMode('hike')"
+          >
+            Hiking
+          </button>
+          <button
+            type="button"
+            class="planner-toolbar__btn"
+            [class.planner-toolbar__btn--active]="planner.nextLinkMode() === 'transit'"
+            (click)="setNextLinkMode('transit')"
+          >
+            Public transport
+          </button>
+        </div>
         <div class="planner-toolbar__actions">
           <button
             type="button"
@@ -93,27 +111,24 @@
         <p class="saved-routes__empty">No saved routes yet.</p>
       } @else {
         <ul class="saved-routes__list">
-          @for (route of savedRoutes.routes(); track route.id; let i = $index) {
+          @for (route of savedRoutes.routes(); track route.id) {
             <li>
-              <button
-                type="button"
-                class="saved-routes__item"
-                [class.saved-routes__item--selected]="savedRoutes.selectedRouteId() === route.id"
-                [attr.aria-pressed]="savedRoutes.selectedRouteId() === route.id"
-                (click)="onRouteSelect(route)"
-              >
-                <span
-                  class="saved-routes__swatch"
-                  [style.background-color]="getRouteColor(i)"
-                  aria-hidden="true"
-                ></span>
-                <span class="saved-routes__text">
+              <div class="saved-routes__main">
+                <button
+                  type="button"
+                  class="saved-routes__item"
+                  [class.saved-routes__item--selected]="savedRoutes.selectedRouteId() === route.id"
+                  [attr.aria-pressed]="savedRoutes.selectedRouteId() === route.id"
+                  (click)="onRouteSelect(route)"
+                >
                   <span class="saved-routes__name">{{ route.name }}</span>
-                  <span class="saved-routes__meta">
-                    {{ route.waypoints.length }} waypoints
-                  </span>
-                </span>
-              </button>
+                </button>
+                <app-route-marks
+                  class="saved-routes__marks"
+                  [marks]="route.marks"
+                  (marksChange)="onRouteMarksChange(route, $event)"
+                />
+              </div>
               <button
                 type="button"
                 class="saved-routes__edit"
@@ -138,111 +153,128 @@
     </section>
   </aside>
 
-  <div class="map-area">
-    <div
-      #mapContainer
-      class="map-container"
-      [class.map-container--planning]="planner.planning()"
-      [class.map-container--measuring]="measure.isMeasuring()"
-      role="application"
-      aria-label="Topographic map of Eastern Alps huts and SAC-rated trails"
-    ></div>
-
-    @for (label of measureLabels(); track label.id) {
+  <div
+    class="map-area"
+    [class.map-area--route-open]="selectedRoute() && !planner.planning()"
+  >
+    <div class="map-stage">
       <div
-        class="measure-label"
-        [class.measure-label--pinned]="label.pinned"
-        [style.left.px]="label.x"
-        [style.top.px]="label.y"
-      >
-        @if (label.pinned) {
+        #mapContainer
+        class="map-container"
+        [class.map-container--planning]="planner.planning()"
+        [class.map-container--measuring]="measure.isMeasuring()"
+        role="application"
+        aria-label="Topographic map of Eastern Alps huts and SAC-rated trails"
+      ></div>
+
+      @for (label of measureLabels(); track label.id) {
+        <div
+          class="measure-label"
+          [class.measure-label--pinned]="label.pinned"
+          [style.left.px]="label.x"
+          [style.top.px]="label.y"
+        >
+          @if (label.pinned) {
+            <button
+              type="button"
+              class="measure-label__close"
+              aria-label="Remove measurement"
+              (click)="removePinnedMeasure($event, label.id)"
+            >
+              ×
+            </button>
+          }
+          <span class="measure-label__text">{{ formatDistanceKm(label.distanceKm) }}</span>
+        </div>
+      }
+
+      @if (contextMenu(); as menu) {
+        <div
+          class="map-context-menu"
+          [style.left.px]="menu.x"
+          [style.top.px]="menu.y"
+          role="menu"
+          (click)="$event.stopPropagation()"
+        >
           <button
             type="button"
-            class="measure-label__close"
-            aria-label="Remove measurement"
-            (click)="removePinnedMeasure($event, label.id)"
+            class="map-context-menu__item"
+            role="menuitem"
+            [disabled]="isRouteActionDisabled()"
+            (click)="startRouteFromMenu()"
           >
-            ×
+            Start route
           </button>
-        }
-        <span class="measure-label__text">{{ formatDistanceKm(label.distanceKm) }}</span>
-      </div>
-    }
+          <button
+            type="button"
+            class="map-context-menu__item"
+            role="menuitem"
+            (click)="startMeasureFromMenu()"
+          >
+            Start measure
+          </button>
+        </div>
+      }
 
-    @if (contextMenu(); as menu) {
-      <div
-        class="map-context-menu"
-        [style.left.px]="menu.x"
-        [style.top.px]="menu.y"
-        role="menu"
-        (click)="$event.stopPropagation()"
-      >
+      @if (waypointContextMenu(); as menu) {
+        <div
+          class="map-context-menu"
+          [style.left.px]="menu.x"
+          [style.top.px]="menu.y"
+          role="menu"
+          (click)="$event.stopPropagation()"
+        >
+          @if (!isFirstWaypoint(menu.waypointId)) {
+            <button
+              type="button"
+              class="map-context-menu__item"
+              role="menuitem"
+              (click)="toggleWaypointLinkFromMenu()"
+            >
+              {{
+                waypointIncomingLink(menu.waypointId) === 'transit'
+                  ? 'Set hop to hiking'
+                  : 'Set hop to public transport'
+              }}
+            </button>
+          }
+          <button
+            type="button"
+            class="map-context-menu__item map-context-menu__item--danger"
+            role="menuitem"
+            (click)="deleteWaypointFromMenu()"
+          >
+            Delete
+          </button>
+        </div>
+      }
+
+      @if (mapProgress(); as progress) {
+        <app-map-progress-overlay
+          [message]="progress.message"
+          [progress]="progress.progress"
+        />
+      }
+
+      @if (mapNotice()) {
+        <div class="map-notice" role="status">{{ mapNotice() }}</div>
+      }
+
+      @if (!planner.planning() && !selectedRoute()) {
         <button
           type="button"
-          class="map-context-menu__item"
-          role="menuitem"
+          class="route-fab"
           [disabled]="isRouteActionDisabled()"
-          (click)="startRouteFromMenu()"
+          (click)="startPlanning()"
         >
-          Start route
+          New route
         </button>
-        <button
-          type="button"
-          class="map-context-menu__item"
-          role="menuitem"
-          (click)="startMeasureFromMenu()"
-        >
-          Start measure
-        </button>
-      </div>
-    }
-
-    @if (waypointContextMenu(); as menu) {
-      <div
-        class="map-context-menu"
-        [style.left.px]="menu.x"
-        [style.top.px]="menu.y"
-        role="menu"
-        (click)="$event.stopPropagation()"
-      >
-        <button
-          type="button"
-          class="map-context-menu__item map-context-menu__item--danger"
-          role="menuitem"
-          (click)="deleteWaypointFromMenu()"
-        >
-          Delete
-        </button>
-      </div>
-    }
-
-    @if (mapProgress(); as progress) {
-      <app-map-progress-overlay
-        [message]="progress.message"
-        [progress]="progress.progress"
-      />
-    }
-
-    @if (mapNotice()) {
-      <div class="map-notice" role="status">{{ mapNotice() }}</div>
-    }
-
-    @if (!planner.planning()) {
-      <button
-        type="button"
-        class="route-fab"
-        [class.route-fab--panel-open]="selectedRoute() && !planner.planning()"
-        [disabled]="isRouteActionDisabled()"
-        (click)="startPlanning()"
-      >
-        New route
-      </button>
-    }
+      }
+    </div>
 
     @if (selectedRoute(); as route) {
       @if (!planner.planning()) {
         <app-route-info-panel
-          class="route-info-panel-overlay"
           [route]="route"
           [huts]="huts"
           (closed)="closeRouteInfo()"
