@@ -5,24 +5,29 @@ import {
   HostListener,
   OnDestroy,
   ViewChild,
+  computed,
   effect,
   inject,
   input,
   output,
   signal,
+  untracked,
 } from '@angular/core';
 import { API_BASE } from '../../api-base';
 import { Hut } from '../../models/hut.model';
-import { RouteMarks, SavedRoute } from '../../models/route.model';
+import { ARTICLE_TARGET_CHARS, RouteMarks, SavedRoute } from '../../models/route.model';
+import { articleStats, formatCount } from '../../utils/article.utils';
 import { ElevationService } from '../../services/elevation.service';
 import { SavedRoutesService } from '../../services/saved-routes.service';
 import {
   ProfileSample,
+  RouteElevationStats,
   RouteMarkerOnProfile,
   buildRouteMarkers,
   countedRouteLengthKm,
   interpolateElevationAtDistance,
   routeElevationChange,
+  routeElevationStats,
   sampleCountedRoute,
 } from '../../utils/route-profile.utils';
 import { RouteMarksComponent } from '../route-marks/route-marks.component';
@@ -32,6 +37,18 @@ interface RouteImageItem {
   url: string;
   kind: 'image' | 'video' | 'raw';
 }
+
+type ArticleSaveState = 'idle' | 'dirty' | 'saving' | 'saved' | 'error';
+
+/** Idle time after the last keystroke before the article autosaves. */
+const ARTICLE_AUTOSAVE_MS = 1200;
+/** Idle time before the screen-reader character count is announced. */
+const ARTICLE_ANNOUNCE_MS = 1000;
+
+const SUPPORTS_FIELD_SIZING =
+  typeof CSS !== 'undefined' && typeof CSS.supports === 'function'
+    ? CSS.supports('field-sizing', 'content')
+    : false;
 
 interface ChartLayout {
   width: number;
@@ -95,6 +112,9 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
   @ViewChild('folderInput')
   private folderInput?: ElementRef<HTMLInputElement>;
 
+  @ViewChild('articleInput')
+  private articleInput?: ElementRef<HTMLTextAreaElement>;
+
   private readonly elevationService = inject(ElevationService);
   private readonly savedRoutes = inject(SavedRoutesService);
   private readonly resizeObserver = new ResizeObserver(() => this.updateChartLayout());
@@ -104,6 +124,28 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
   private renaming = false;
   private savingFolder = false;
   protected savingMarks = false;
+
+  /** Id of the route the article draft belongs to. */
+  private articleRouteId: string | null = null;
+  private articleTimer: ReturnType<typeof setTimeout> | undefined;
+  private articleAnnounceTimer: ReturnType<typeof setTimeout> | undefined;
+  private articleSaveSeq = 0;
+
+  private readonly imageSource = computed(
+    () => ({ id: this.route().id, folder: this.route().imageFolder }),
+    { equal: (a, b) => a.id === b.id && a.folder === b.folder },
+  );
+
+  protected readonly articleTarget = ARTICLE_TARGET_CHARS;
+  protected readonly articleTargetLabel = formatCount(ARTICLE_TARGET_CHARS);
+  protected readonly draftArticle = signal('');
+  protected readonly articleFocused = signal(false);
+  protected readonly articleSaveState = signal<ArticleSaveState>('idle');
+  protected readonly articleError = signal<string | null>(null);
+  protected readonly articleAnnouncement = signal('');
+  protected readonly articleStats = computed(() => articleStats(this.draftArticle()));
+  protected readonly articleCharsLabel = computed(() => formatCount(this.articleStats().chars));
+  protected readonly articleWordsLabel = computed(() => formatCount(this.articleStats().words));
 
   protected readonly loading = signal(true);
   protected readonly error = signal<string | null>(null);
@@ -125,6 +167,7 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
   protected readonly totalKm = signal(0);
   protected readonly ascentM = signal(0);
   protected readonly descentM = signal(0);
+  protected readonly elevationStats = signal<RouteElevationStats | null>(null);
   protected readonly chartLayout = signal<ChartLayout>({
     width: 640,
     height: 180,
@@ -160,9 +203,16 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
       }
     });
 
+    // Only id + folder matter for the gallery; other edits (article, name, marks)
+    // replace the route object and must not reload every image.
+    effect(() => {
+      const { id, folder } = this.imageSource();
+      untracked(() => void this.loadImages(id, folder));
+    });
+
     effect(() => {
       const route = this.route();
-      void this.loadImages(route.id, route.imageFolder);
+      untracked(() => this.syncArticleFromRoute(route));
     });
 
     effect(() => {
@@ -182,6 +232,124 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.resizeObserver.disconnect();
+    clearTimeout(this.articleAnnounceTimer);
+    // The save runs in the root service, so it completes after the panel closes.
+    void this.flushArticle();
+  }
+
+  @HostListener('window:beforeunload', ['$event'])
+  protected onBeforeUnload(event: BeforeUnloadEvent): void {
+    const state = this.articleSaveState();
+    if (state === 'dirty' || state === 'saving' || state === 'error') {
+      void this.flushArticle();
+      event.preventDefault();
+    }
+  }
+
+  protected onArticleFocus(): void {
+    this.articleFocused.set(true);
+  }
+
+  protected onArticleInput(event: Event): void {
+    const target = event.target as HTMLTextAreaElement;
+    this.draftArticle.set(target.value);
+    this.articleSaveState.set('dirty');
+    this.autosizeArticle();
+
+    clearTimeout(this.articleTimer);
+    this.articleTimer = setTimeout(() => void this.flushArticle(), ARTICLE_AUTOSAVE_MS);
+
+    clearTimeout(this.articleAnnounceTimer);
+    this.articleAnnounceTimer = setTimeout(() => {
+      const stats = this.articleStats();
+      this.articleAnnouncement.set(
+        `${this.articleCharsLabel()} of ${this.articleTargetLabel} characters` +
+          (stats.state === 'over' ? ', over the target length' : ''),
+      );
+    }, ARTICLE_ANNOUNCE_MS);
+  }
+
+  protected onArticleKeydown(event: KeyboardEvent): void {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+      event.preventDefault();
+      void this.flushArticle();
+    }
+  }
+
+  protected onArticleBlur(): void {
+    this.articleFocused.set(false);
+    void this.flushArticle();
+  }
+
+  protected retryArticleSave(): void {
+    void this.flushArticle();
+  }
+
+  /** Saves the current draft to the route it belongs to, if there is anything unsaved. */
+  private flushArticle(): Promise<void> {
+    clearTimeout(this.articleTimer);
+    this.articleTimer = undefined;
+
+    const routeId = this.articleRouteId;
+    const state = this.articleSaveState();
+    if (!routeId || (state !== 'dirty' && state !== 'error')) {
+      return Promise.resolve();
+    }
+
+    const text = this.draftArticle();
+    const seq = ++this.articleSaveSeq;
+    const isCurrent = () => this.articleRouteId === routeId && seq === this.articleSaveSeq;
+
+    this.articleSaveState.set('saving');
+    this.articleError.set(null);
+
+    return this.savedRoutes.saveArticle(routeId, text).then(
+      () => {
+        if (isCurrent() && this.articleSaveState() === 'saving') {
+          this.articleSaveState.set('saved');
+        }
+      },
+      (err: unknown) => {
+        const message = err instanceof Error ? err.message : 'Failed to save article';
+        if (isCurrent()) {
+          this.articleSaveState.set('error');
+          this.articleError.set(message);
+        } else {
+          console.error(`Article for route ${routeId} could not be saved:`, message);
+        }
+      },
+    );
+  }
+
+  private syncArticleFromRoute(route: SavedRoute): void {
+    if (route.id !== this.articleRouteId) {
+      // Switching routes: save the previous draft to its own route first.
+      void this.flushArticle();
+      this.articleSaveSeq++;
+      this.articleRouteId = route.id;
+      this.draftArticle.set(route.article ?? '');
+      this.articleSaveState.set('idle');
+      this.articleError.set(null);
+      this.articleAnnouncement.set('');
+      queueMicrotask(() => this.autosizeArticle());
+      return;
+    }
+
+    const state = this.articleSaveState();
+    if (!this.articleFocused() && (state === 'idle' || state === 'saved')) {
+      this.draftArticle.set(route.article ?? '');
+      queueMicrotask(() => this.autosizeArticle());
+    }
+  }
+
+  /** Fallback for browsers without `field-sizing: content`. */
+  private autosizeArticle(): void {
+    const textarea = this.articleInput?.nativeElement;
+    if (SUPPORTS_FIELD_SIZING || !textarea) {
+      return;
+    }
+    textarea.style.height = 'auto';
+    textarea.style.height = `${textarea.scrollHeight + 2}px`;
   }
 
   protected formatDistanceKm(distanceKm: number): string {
@@ -254,7 +422,7 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
     this.renaming = true;
     this.renameError.set(null);
     try {
-      await this.savedRoutes.updateRoute({ ...current, name });
+      await this.savedRoutes.patchRoute(current.id, (route) => ({ ...route, name }));
     } catch (err) {
       this.renameError.set(err instanceof Error ? err.message : 'Failed to rename route');
       this.draftName.set(current.name);
@@ -311,13 +479,15 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
     this.savingFolder = true;
     this.folderError.set(null);
     try {
-      const next: SavedRoute = { ...current };
-      if (folder) {
-        next.imageFolder = folder;
-      } else {
-        delete next.imageFolder;
-      }
-      await this.savedRoutes.updateRoute(next);
+      await this.savedRoutes.patchRoute(current.id, (route) => {
+        const next: SavedRoute = { ...route };
+        if (folder) {
+          next.imageFolder = folder;
+        } else {
+          delete next.imageFolder;
+        }
+        return next;
+      });
     } catch (err) {
       this.folderError.set(err instanceof Error ? err.message : 'Failed to update image folder');
       this.draftFolder.set(currentFolder);
@@ -349,7 +519,7 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
     this.savingMarks = true;
     this.marksError.set(null);
     try {
-      await this.savedRoutes.updateRoute({ ...current, marks });
+      await this.savedRoutes.patchRoute(current.id, (route) => ({ ...route, marks }));
     } catch (err) {
       this.marksError.set(err instanceof Error ? err.message : 'Failed to update marks');
     } finally {
@@ -465,6 +635,7 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
     this.error.set(null);
     this.ascentM.set(0);
     this.descentM.set(0);
+    this.elevationStats.set(null);
 
     const samples = sampleCountedRoute(route);
     if (samples.length < 2) {
@@ -488,6 +659,7 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
       const change = routeElevationChange(enriched);
       this.ascentM.set(change.ascentM);
       this.descentM.set(change.descentM);
+      this.elevationStats.set(routeElevationStats(enriched));
     } catch (err) {
       if (generation !== this.loadGeneration) {
         return;

@@ -294,7 +294,7 @@
     / var(--route-profile-size) 1fr;
 }
 
-.map-area--route-open .leaflet-control-attribution {
+.map-area--route-open ::ng-deep .leaflet-control-attribution {
   display: none;
 }
 

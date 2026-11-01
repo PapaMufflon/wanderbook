@@ -8,6 +8,7 @@ import {
   distanceAlongRoute,
   hutsNearRoute,
   routeElevationChange,
+  routeElevationStats,
   sampleCountedRoute,
   sampleRouteGeometry,
   totalRouteLengthKm,
@@ -203,5 +204,34 @@ describe('route-profile.utils', () => {
 
     const markers = buildRouteMarkers(route, []).filter((marker) => marker.kind === 'waypoint');
     expect(markers.map((marker) => marker.id)).toEqual(['wp-1', 'wp-2', 'wp-4']);
+  });
+
+  it('computes min, max and the 80% elevation band weighted by distance', () => {
+    // Linear climb 1000 → 2000 m over 1 km: band is 10th–90th percentile.
+    const stats = routeElevationStats([
+      { lat: 47, lng: 12, distanceKm: 0, elevation: 1000 },
+      { lat: 47, lng: 12, distanceKm: 0.5, elevation: 1500 },
+      { lat: 47, lng: 12, distanceKm: 1, elevation: 2000 },
+    ]);
+    expect(stats?.minM).toBe(1000);
+    expect(stats?.maxM).toBe(2000);
+    expect(stats?.coreFromM).toBeCloseTo(1100, 3);
+    expect(stats?.coreToM).toBeCloseTo(1900, 3);
+  });
+
+  it('keeps short spikes out of the 80% band', () => {
+    // 9 km flat at 1000 m, then a 1 km climb to 2000 m.
+    const stats = routeElevationStats([
+      { lat: 47, lng: 12, distanceKm: 0, elevation: 1000 },
+      { lat: 47, lng: 12, distanceKm: 9, elevation: 1000 },
+      { lat: 47, lng: 12, distanceKm: 10, elevation: 2000 },
+    ]);
+    expect(stats?.maxM).toBe(2000);
+    expect(stats?.coreFromM).toBeCloseTo(1000, 3);
+    expect(stats?.coreToM).toBeCloseTo(1000, 3);
+  });
+
+  it('returns null when no elevations are known', () => {
+    expect(routeElevationStats([{ lat: 47, lng: 12, distanceKm: 0 }])).toBeNull();
   });
 });

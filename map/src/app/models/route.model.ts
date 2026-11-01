@@ -114,7 +114,14 @@ export interface SavedRoute {
   marks: RouteMarks;
   /** Absolute or UNC path to a folder of images for this route. */
   imageFolder?: string;
+  /** Markdown article about the hike. Soft target: {@link ARTICLE_TARGET_CHARS} characters. */
+  article?: string;
 }
+
+/** Soft length target for a route article (counter warns, nothing is truncated). */
+export const ARTICLE_TARGET_CHARS = 5000;
+/** Hard sanity cap enforced on load / by the backend. */
+export const ARTICLE_MAX_CHARS = 50000;
 
 /** Fewer checked marks first; then older `createdAt`. Applied on load only. */
 export function compareRoutesByMarks(a: SavedRoute, b: SavedRoute): number {

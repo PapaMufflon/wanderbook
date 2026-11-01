@@ -1,6 +1,7 @@
 import { Injectable, signal } from '@angular/core';
 import { API_BASE } from '../api-base';
 import {
+  ARTICLE_MAX_CHARS,
   compareRoutesByMarks,
   isWaypointLink,
   normalizeRouteMarks,
@@ -22,6 +23,7 @@ export class SavedRoutesService {
   readonly error = signal<string | null>(null);
 
   private loadPromise: Promise<void> | null = null;
+  private patchQueue: Promise<unknown> = Promise.resolve();
 
   constructor() {
     this.loadPromise = this.loadFromApi();
@@ -57,6 +59,64 @@ export class SavedRoutesService {
     this.routes.update((routes) =>
       routes.map((existing) => (existing.id === route.id ? route : existing)),
     );
+  }
+
+  /**
+   * Applies `patch` to the latest stored version of a route and persists it.
+   * Patches are serialized, so concurrent edits (e.g. article autosave + rename)
+   * never overwrite each other with stale copies.
+   */
+  patchRoute(id: string, patch: (route: SavedRoute) => SavedRoute): Promise<SavedRoute> {
+    const run = async (): Promise<SavedRoute> => {
+      const current = this.routes().find((route) => route.id === id);
+      if (!current) {
+        throw new Error('Route not found');
+      }
+      const next = patch(current);
+      await this.updateRoute(next);
+      return next;
+    };
+    return this.enqueue(run);
+  }
+
+  /**
+   * Saves only the article text (no geometry round-trip). Queued with the other
+   * patches so a concurrent full-route update can't resurrect an older article.
+   */
+  saveArticle(id: string, article: string): Promise<void> {
+    return this.enqueue(async () => {
+      const response = await fetch(`${API_BASE}/routes/${encodeURIComponent(id)}/article`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ article }),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(body?.error ?? `Failed to save article (${response.status})`);
+      }
+
+      const trimmed = article.trim() ? article : undefined;
+      this.routes.update((routes) =>
+        routes.map((route) => {
+          if (route.id !== id || route.article === trimmed) {
+            return route;
+          }
+          const next: SavedRoute = { ...route };
+          if (trimmed === undefined) {
+            delete next.article;
+          } else {
+            next.article = trimmed;
+          }
+          return next;
+        }),
+      );
+    });
+  }
+
+  private enqueue<T>(run: () => Promise<T>): Promise<T> {
+    const result = this.patchQueue.then(run, run);
+    this.patchQueue = result.catch(() => undefined);
+    return result;
   }
 
   async deleteRoute(id: string): Promise<void> {
@@ -179,6 +239,15 @@ export class SavedRoutesService {
     if (route.imageFolder !== undefined) {
       if (typeof route.imageFolder !== 'string' || route.imageFolder.trim() === '') {
         return false;
+      }
+    }
+
+    if (route.article !== undefined) {
+      if (typeof route.article !== 'string' || route.article.length > ARTICLE_MAX_CHARS) {
+        return false;
+      }
+      if (route.article.trim() === '') {
+        delete route.article;
       }
     }
 

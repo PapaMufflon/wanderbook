@@ -198,6 +198,87 @@ export function routeElevationChange(
   return { ascentM, descentM };
 }
 
+export interface RouteElevationStats {
+  minM: number;
+  maxM: number;
+  /** Lower bound of the band that holds `coreShare` of the route distance. */
+  coreFromM: number;
+  /** Upper bound of the band that holds `coreShare` of the route distance. */
+  coreToM: number;
+}
+
+/**
+ * Lowest / highest point and the elevation band covering `coreShare` of the
+ * route distance (default 80%: from the 10th to the 90th distance-weighted
+ * percentile). Elevation is treated as linear between samples.
+ */
+export function routeElevationStats(
+  samples: ProfileSample[],
+  coreShare = 0.8,
+): RouteElevationStats | null {
+  const valid = samples.filter(
+    (sample): sample is ProfileSample & { elevation: number } =>
+      sample.elevation != null && Number.isFinite(sample.elevation),
+  );
+  if (valid.length === 0) {
+    return null;
+  }
+
+  const elevations = valid.map((sample) => sample.elevation);
+  const minM = Math.min(...elevations);
+  const maxM = Math.max(...elevations);
+
+  const intervals: { low: number; high: number; lengthKm: number }[] = [];
+  for (let i = 1; i < valid.length; i++) {
+    const lengthKm = valid[i].distanceKm - valid[i - 1].distanceKm;
+    if (lengthKm <= 0) {
+      continue;
+    }
+    const a = valid[i - 1].elevation;
+    const b = valid[i].elevation;
+    intervals.push({ low: Math.min(a, b), high: Math.max(a, b), lengthKm });
+  }
+  const totalKm = intervals.reduce((sum, interval) => sum + interval.lengthKm, 0);
+  if (totalKm === 0 || maxM === minM) {
+    return { minM, maxM, coreFromM: minM, coreToM: maxM };
+  }
+
+  /** Share of route distance at or below `height`. */
+  const shareBelow = (height: number): number => {
+    let km = 0;
+    for (const { low, high, lengthKm } of intervals) {
+      if (height >= high) {
+        km += lengthKm;
+      } else if (height > low) {
+        km += (lengthKm * (height - low)) / (high - low);
+      }
+    }
+    return km / totalKm;
+  };
+
+  const elevationAtShare = (share: number): number => {
+    let lo = minM;
+    let hi = maxM;
+    for (let i = 0; i < 40; i++) {
+      const mid = (lo + hi) / 2;
+      if (shareBelow(mid) < share) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    return (lo + hi) / 2;
+  };
+
+  const tail = (1 - coreShare) / 2;
+  return {
+    minM,
+    maxM,
+    coreFromM: elevationAtShare(tail),
+    coreToM: elevationAtShare(1 - tail),
+  };
+}
+
 export function distanceAlongRoute(
   geometry: [number, number][],
   lat: number,
