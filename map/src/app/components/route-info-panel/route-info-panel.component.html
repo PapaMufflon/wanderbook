@@ -1,4 +1,8 @@
-<section class="route-info-panel__chart-block" aria-label="Elevation profile">
+<section
+  class="route-info-panel__chart-block"
+  aria-label="Elevation profile"
+  [attr.aria-hidden]="topHidden() || null"
+>
   <button
     type="button"
     class="route-info-panel__close"
@@ -103,8 +107,17 @@
 </section>
 
 <section class="route-info-panel__metadata" aria-label="Route metadata">
-  <div class="route-info-panel__columns">
-    <div class="route-info-panel__write-col">
+  <div
+    #columns
+    class="route-info-panel__columns"
+    [class.route-info-panel__columns--meta-hidden]="metaHidden()"
+    [class.route-info-panel__columns--article-hidden]="articleHidden()"
+    [class.route-info-panel__columns--write-hidden]="writeColHidden()"
+    [class.route-info-panel__columns--images-hidden]="imagesHidden()"
+    [style.--write-col-size.px]="writeColSize()"
+    [style.--meta-size]="metaSizeCss()"
+  >
+    <div #info class="route-info-panel__info">
       <div class="route-info-panel__field">
         <label class="route-info-panel__label" for="route-meta-name">Name</label>
         <input
@@ -150,79 +163,271 @@
         </div>
       </div>
 
-      <section class="route-info-panel__article" aria-labelledby="route-meta-article-label">
-        <div class="route-info-panel__article-head">
-          <label
-            id="route-meta-article-label"
-            class="route-info-panel__label"
-            for="route-meta-article"
+      <section class="route-info-panel__research" aria-labelledby="route-meta-research-label">
+        <div class="route-info-panel__research-head">
+          <button
+            type="button"
+            class="route-info-panel__research-toggle"
+            [attr.aria-expanded]="researchOpen()"
+            aria-controls="route-meta-research"
+            (click)="toggleResearch()"
           >
-            Article
-          </label>
-          <span
-            class="route-info-panel__article-status"
-            [class.route-info-panel__article-status--error]="articleSaveState() === 'error'"
-          >
-            @switch (articleSaveState()) {
-              @case ('dirty') {
-                Unsaved changes
-              }
-              @case ('saving') {
-                Saving…
-              }
-              @case ('saved') {
-                Saved
-              }
-              @case ('error') {
-                {{ articleError() }} ·
-                <button
-                  type="button"
-                  class="route-info-panel__article-retry"
-                  (click)="retryArticleSave()"
-                >
-                  Retry
-                </button>
-              }
+            <span
+              class="route-info-panel__research-chevron"
+              [class.route-info-panel__research-chevron--collapsed]="!researchOpen()"
+              aria-hidden="true"
+              >▾</span
+            >
+            <span
+              id="route-meta-research-label"
+              class="route-info-panel__label"
+              [title]="researchKeyHints"
+              >Research</span
+            >
+            @if (!researchOpen()) {
+              <span class="route-info-panel__research-hint">{{ researchClosedHint() }}</span>
             }
+          </button>
+          <span class="route-info-panel__research-actions">
+            <span
+              class="route-info-panel__article-status"
+              [class.route-info-panel__article-status--error]="researchSaveState() === 'error'"
+            >
+              @switch (researchSaveState()) {
+                @case ('dirty') {
+                  Unsaved changes
+                }
+                @case ('saving') {
+                  Saving…
+                }
+                @case ('saved') {
+                  Saved
+                }
+                @case ('error') {
+                  {{ researchError() }} ·
+                  <button
+                    type="button"
+                    class="route-info-panel__article-retry"
+                    (click)="retryResearchSave()"
+                  >
+                    Retry
+                  </button>
+                }
+              }
+            </span>
+            <button
+              type="button"
+              class="route-info-panel__research-chat-toggle"
+              title="Copy all research notes to the clipboard"
+              [disabled]="!researchHasNotes()"
+              (click)="copyResearch()"
+            >
+              @switch (researchCopyState()) {
+                @case ('copied') {
+                  ✓ Copied
+                }
+                @case ('failed') {
+                  Copy failed
+                }
+                @default {
+                  ⧉ Copy
+                }
+              }
+            </button>
+            <button
+              type="button"
+              class="route-info-panel__research-chat-toggle"
+              [class.route-info-panel__research-chat-toggle--on]="researchChatOpen()"
+              [attr.aria-pressed]="researchChatOpen()"
+              title="Chat with Claude about this route's research"
+              (click)="toggleResearchChat()"
+            >
+              ✦ Ask Claude
+            </button>
           </span>
         </div>
-
-        <textarea
-          #articleInput
-          id="route-meta-article"
-          class="route-info-panel__article-input"
-          lang="de"
-          spellcheck="true"
-          autocomplete="off"
-          [value]="draftArticle()"
-          (input)="onArticleInput($event)"
-          (focus)="onArticleFocus()"
-          (blur)="onArticleBlur()"
-          (keydown)="onArticleKeydown($event)"
-          placeholder="Wie war die Wanderung? Markdown ist erlaubt."
-          aria-describedby="route-meta-article-count"
-        ></textarea>
-
-        <p
-          id="route-meta-article-count"
-          class="route-info-panel__article-count"
-          [class.route-info-panel__article-count--warn]="articleStats().state === 'warn'"
-          [class.route-info-panel__article-count--over]="articleStats().state === 'over'"
-        >
-          <span class="route-info-panel__article-chars">
-            {{ articleCharsLabel() }} / {{ articleTargetLabel }} characters
-          </span>
-          · {{ articleWordsLabel() }} {{ articleStats().words === 1 ? 'word' : 'words' }}
-          @if (articleStats().readMinutes > 0) {
-            · ~{{ articleStats().readMinutes }} min read
-          }
-          <span class="route-info-panel__article-hint">Autosaves · Ctrl+S</span>
-        </p>
-        <span class="route-info-panel__sr-only" aria-live="polite">{{
-          articleAnnouncement()
-        }}</span>
+        @if (researchOpen()) {
+          <div class="route-info-panel__research-body">
+            <div
+              class="route-info-panel__research-grid"
+              [class.route-info-panel__research-grid--chat]="researchChatOpen()"
+            >
+              <app-research-outline
+                id="route-meta-research"
+                [items]="draftResearch()"
+                [resetKey]="researchRouteId"
+                [readonly]="researchChatBusy()"
+                (itemsChange)="onResearchChange($event)"
+              />
+              @if (researchChatOpen()) {
+                <app-research-chat
+                  class="route-info-panel__research-chat"
+                  [routeId]="researchRouteId"
+                  [research]="draftResearch()"
+                  [beforeSend]="flushResearchForChat"
+                  (researchChange)="onChatResearch($event)"
+                  (busyChange)="researchChatBusy.set($event)"
+                />
+              }
+            </div>
+          </div>
+        }
       </section>
     </div>
+
+    <app-splitter
+      class="route-info-panel__split route-info-panel__split--meta"
+      orientation="row"
+      label="Resize details and article"
+      [size]="metaSplitSize()"
+      [min]="metaMin"
+      [max]="metaMax()"
+      [collapsible]="['before', 'after']"
+      [collapsed]="metaCollapsed()"
+      (sizeChange)="onMetaSizeChange($event)"
+      (collapse)="onMetaCollapse($event)"
+      (reset)="resetMetaSize()"
+    >
+      @if (metaHidden()) {
+        <button
+          type="button"
+          class="splitter-restore splitter-restore--below"
+          (click)="showSections('meta')"
+        >
+          ▾ Name, status &amp; research
+        </button>
+      } @else if (articleHidden()) {
+        <button
+          type="button"
+          class="splitter-restore splitter-restore--above"
+          (click)="showSections('article')"
+        >
+          ▴ Article
+        </button>
+      }
+    </app-splitter>
+
+    <section class="route-info-panel__article" aria-labelledby="route-meta-article-label">
+      <div class="route-info-panel__article-head">
+        <label
+          id="route-meta-article-label"
+          class="route-info-panel__label"
+          for="route-meta-article"
+        >
+          Article
+        </label>
+        <span
+          class="route-info-panel__article-status"
+          [class.route-info-panel__article-status--error]="articleSaveState() === 'error'"
+        >
+          @switch (articleSaveState()) {
+            @case ('dirty') {
+              Unsaved changes
+            }
+            @case ('saving') {
+              Saving…
+            }
+            @case ('saved') {
+              Saved
+            }
+            @case ('error') {
+              {{ articleError() }} ·
+              <button
+                type="button"
+                class="route-info-panel__article-retry"
+                (click)="retryArticleSave()"
+              >
+                Retry
+              </button>
+            }
+          }
+        </span>
+        <button
+          type="button"
+          class="route-info-panel__article-toggle"
+          [attr.aria-pressed]="articlePreview()"
+          aria-controls="route-meta-article route-meta-article-preview"
+          (click)="toggleArticlePreview()"
+        >
+          {{ articlePreview() ? 'Edit' : 'Preview' }}
+        </button>
+      </div>
+
+      @if (articlePreview()) {
+        <app-markdown-preview
+          id="route-meta-article-preview"
+          lang="de"
+          [text]="draftArticle()"
+          (dblclick)="toggleArticlePreview()"
+        />
+      }
+
+      <textarea
+        [hidden]="articlePreview()"
+        #articleInput
+        id="route-meta-article"
+        class="route-info-panel__article-input"
+        lang="de"
+        spellcheck="true"
+        autocomplete="off"
+        [value]="draftArticle()"
+        (input)="onArticleInput($event)"
+        (focus)="onArticleFocus()"
+        (blur)="onArticleBlur()"
+        (keydown)="onArticleKeydown($event)"
+        placeholder="Wie war die Wanderung? Markdown ist erlaubt."
+        aria-describedby="route-meta-article-count"
+      ></textarea>
+
+      <p
+        id="route-meta-article-count"
+        class="route-info-panel__article-count"
+        [class.route-info-panel__article-count--warn]="articleStats().state === 'warn'"
+        [class.route-info-panel__article-count--over]="articleStats().state === 'over'"
+      >
+        <span class="route-info-panel__article-chars">
+          {{ articleCharsLabel() }} / {{ articleTargetLabel }} characters
+        </span>
+        · {{ articleWordsLabel() }} {{ articleStats().words === 1 ? 'word' : 'words' }}
+        @if (articleStats().readMinutes > 0) {
+          · ~{{ articleStats().readMinutes }} min read
+        }
+        <span class="route-info-panel__article-hint">Autosaves · Ctrl+S</span>
+      </p>
+      <span class="route-info-panel__sr-only" aria-live="polite">{{ articleAnnouncement() }}</span>
+    </section>
+
+    <app-splitter
+      class="route-info-panel__split route-info-panel__split--cols"
+      orientation="column"
+      label="Resize writing column and images"
+      [size]="colSplitSize()"
+      [min]="writeColMin"
+      [max]="writeColMax()"
+      [collapsible]="['before', 'after']"
+      [collapsed]="colCollapsed()"
+      (sizeChange)="onWriteColSizeChange($event)"
+      (collapse)="onColCollapse($event)"
+      (reset)="resetWriteColSize()"
+    >
+      @if (writeColHidden()) {
+        <button
+          type="button"
+          class="splitter-restore splitter-restore--end"
+          (click)="showSections('writeCol')"
+        >
+          ▸ Details &amp; article
+        </button>
+      } @else if (imagesHidden()) {
+        <button
+          type="button"
+          class="splitter-restore splitter-restore--start"
+          (click)="showSections('images')"
+        >
+          ◂ Images
+        </button>
+      }
+    </app-splitter>
 
     <div class="route-info-panel__media-col">
       <div class="route-info-panel__field route-info-panel__field--folder">
@@ -266,7 +471,8 @@
                   [class.route-info-panel__thumb--video]="image.kind === 'video'"
                   [class.route-info-panel__thumb--raw]="image.kind === 'raw'"
                   (click)="openLightbox(image)"
-                  [attr.aria-label]="'Open ' + image.name"
+                  [attr.aria-label]="'Open ' + image.name + (image.note ? ': ' + image.note : '')"
+                  [attr.title]="image.note || null"
                 >
                   <span class="route-info-panel__thumb-frame">
                     @if (image.kind === 'video') {
@@ -277,6 +483,11 @@
                       @if (image.kind === 'raw') {
                         <span class="route-info-panel__thumb-badge">RW2</span>
                       }
+                    }
+                    @if (image.note) {
+                      <span class="route-info-panel__thumb-note" aria-hidden="true">{{
+                        image.note
+                      }}</span>
                     }
                   </span>
                 </button>
@@ -329,6 +540,39 @@
             Download {{ lightboxName() }}
           </a>
         }
+        <div class="route-info-panel__note">
+          <label class="route-info-panel__sr-only" for="route-image-note">
+            Note for {{ lightboxName() }}
+          </label>
+          <textarea
+            id="route-image-note"
+            class="route-info-panel__note-input"
+            rows="2"
+            [maxLength]="noteMaxChars"
+            [value]="noteDraft()"
+            (input)="onNoteInput($event)"
+            (keydown)="onNoteKeydown($event)"
+            (blur)="commitNote()"
+            placeholder="Add a short note…"
+            aria-describedby="route-image-note-status"
+          ></textarea>
+          <p id="route-image-note-status" class="route-info-panel__note-status" aria-live="polite">
+            @switch (noteSaveState()) {
+              @case ('saving') {
+                <span>Saving…</span>
+              }
+              @case ('saved') {
+                <span>Saved</span>
+              }
+              @case ('error') {
+                <span class="route-info-panel__note-error">{{ noteError() }}</span>
+              }
+            }
+            <span class="route-info-panel__note-count">
+              {{ noteDraft().length }} / {{ noteMaxChars }} · Saves on close · Ctrl+Enter
+            </span>
+          </p>
+        </div>
       </div>
     </div>
   }

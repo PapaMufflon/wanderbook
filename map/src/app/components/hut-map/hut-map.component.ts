@@ -37,6 +37,8 @@ import { getRouteSegmentColor, SAC_COLORS } from '../../utils/sac-colors';
 import { MapProgressOverlayComponent } from '../map-progress-overlay/map-progress-overlay.component';
 import { RouteInfoPanelComponent } from '../route-info-panel/route-info-panel.component';
 import { RouteMarksComponent } from '../route-marks/route-marks.component';
+import { SplitterComponent, SplitterSide } from '../splitter/splitter.component';
+import { DEFAULT_TOP_SIZE, PanelLayoutService } from '../../services/panel-layout.service';
 import { API_BASE } from '../../api-base';
 import { createHutMarkerIcon } from './hut-marker.icon';
 
@@ -44,6 +46,9 @@ const EASTERN_ALPS_CENTER: L.LatLngExpression = [47.3, 12.8];
 /** west,south,east,north — matches Overpass fetch bbox */
 const EASTERN_ALPS_BBOX = '9.5,45.5,16.5,48.5';
 const DEFAULT_ZOOM = 8;
+/** px: smallest top row (map + elevation chart) and smallest room left for the details below it. */
+const TOP_MIN_SIZE = 120;
+const DETAILS_MIN_SIZE = 180;
 const TRAIL_MIN_ZOOM = 11;
 const TRAIL_MAX_FEATURES = 8000;
 const TRAIL_FETCH_PAD = 0.25;
@@ -131,13 +136,42 @@ interface MapProgressState {
 
 @Component({
   selector: 'app-hut-map',
-  imports: [FormsModule, RouteInfoPanelComponent, MapProgressOverlayComponent, RouteMarksComponent],
+  imports: [
+    FormsModule,
+    RouteInfoPanelComponent,
+    MapProgressOverlayComponent,
+    RouteMarksComponent,
+    SplitterComponent,
+  ],
   templateUrl: './hut-map.component.html',
   styleUrl: './hut-map.component.scss',
 })
 export class HutMapComponent implements AfterViewInit, OnDestroy {
   @ViewChild('mapContainer', { static: true })
   private mapContainer!: ElementRef<HTMLDivElement>;
+
+  @ViewChild('mapArea', { static: true })
+  private mapArea!: ElementRef<HTMLDivElement>;
+
+  protected readonly layout = inject(PanelLayoutService);
+  /** Height of the map area, so the top row can't squeeze the details below away. */
+  private readonly mapAreaHeight = signal(0);
+  private mapAreaObserver?: ResizeObserver;
+  protected readonly topMin = TOP_MIN_SIZE;
+  /** Leaves room below for the name, stats and a few lines of the article. */
+  protected readonly topMax = computed(() =>
+    this.mapAreaHeight() > 0
+      ? Math.max(TOP_MIN_SIZE, this.mapAreaHeight() - DETAILS_MIN_SIZE)
+      : Number.POSITIVE_INFINITY,
+  );
+  /** Map and elevation chart collapsed with the divider, to give the details all the room. */
+  protected readonly topHidden = computed(() => this.layout.hidden().has('top'));
+  /** The top row as dragged, within what fits; the map is as wide as it is tall. */
+  protected readonly topSize = computed(() =>
+    this.topHidden()
+      ? 0
+      : Math.min(Math.max(this.layout.topSize(), TOP_MIN_SIZE), this.topMax()),
+  );
 
   protected readonly planner = inject(RoutePlannerService);
   protected readonly measure = inject(MeasureService);
@@ -300,6 +334,7 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
     effect(() => {
       this.savedRoutes.selectedRouteId();
       this.planner.planning();
+      this.topSize();
       this.invalidateMapSize();
     });
 
@@ -310,13 +345,40 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
     });
   }
 
+  protected onTopSizeChange(size: number): void {
+    this.layout.show('top');
+    this.layout.setTopSize(size);
+  }
+
+  protected resetTopSize(): void {
+    this.layout.show('top');
+    this.layout.setTopSize(DEFAULT_TOP_SIZE);
+  }
+
+  protected onTopCollapse(side: SplitterSide): void {
+    if (side === 'before') {
+      this.layout.hide('top');
+    }
+  }
+
+  protected showTop(): void {
+    this.layout.show('top');
+  }
+
   ngAfterViewInit(): void {
+    if (typeof ResizeObserver !== 'undefined') {
+      this.mapAreaObserver = new ResizeObserver(([entry]) =>
+        this.mapAreaHeight.set(entry.contentRect.height),
+      );
+      this.mapAreaObserver.observe(this.mapArea.nativeElement);
+    }
     this.initMap();
     void this.loadData();
     requestAnimationFrame(() => this.map?.invalidateSize());
   }
 
   ngOnDestroy(): void {
+    this.mapAreaObserver?.disconnect();
     if (this.trailFetchTimer != null) {
       clearTimeout(this.trailFetchTimer);
       this.trailFetchTimer = null;

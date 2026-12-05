@@ -5,9 +5,11 @@ import {
   compareRoutesByMarks,
   isWaypointLink,
   normalizeRouteMarks,
+  ResearchItem,
   SavedRoute,
   isRouteMarks,
 } from '../models/route.model';
+import { normalizeResearch } from '../utils/outline.utils';
 
 const STORAGE_KEY = 'wanderbook.map.routes';
 
@@ -111,6 +113,44 @@ export class SavedRoutesService {
         }),
       );
     });
+  }
+
+  /** Saves only the research outline; queued with the other patches like {@link saveArticle}. */
+  saveResearch(id: string, research: ResearchItem[]): Promise<void> {
+    return this.enqueue(async () => {
+      const response = await fetch(`${API_BASE}/routes/${encodeURIComponent(id)}/research`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ research }),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(body?.error ?? `Failed to save research (${response.status})`);
+      }
+
+      this.setLocalResearch(id, research);
+    });
+  }
+
+  /**
+   * Takes research the backend already saved (the research assistant's edits) into the local
+   * copy, so later full-route saves don't write the old outline back.
+   */
+  setLocalResearch(id: string, research: ResearchItem[]): void {
+    this.routes.update((routes) =>
+      routes.map((route) => {
+        if (route.id !== id) {
+          return route;
+        }
+        const next: SavedRoute = { ...route };
+        if (research.length === 0) {
+          delete next.research;
+        } else {
+          next.research = research;
+        }
+        return next;
+      }),
+    );
   }
 
   private enqueue<T>(run: () => Promise<T>): Promise<T> {
@@ -248,6 +288,18 @@ export class SavedRoutesService {
       }
       if (route.article.trim() === '') {
         delete route.article;
+      }
+    }
+
+    if (route.research !== undefined) {
+      const research = normalizeResearch(route.research);
+      if (!research) {
+        return false;
+      }
+      if (research.length === 0) {
+        delete route.research;
+      } else {
+        route.research = research;
       }
     }
 

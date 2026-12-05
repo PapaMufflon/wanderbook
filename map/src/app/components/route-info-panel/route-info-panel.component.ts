@@ -8,6 +8,8 @@ import {
   computed,
   effect,
   inject,
+  Injector,
+  afterNextRender,
   input,
   output,
   signal,
@@ -15,8 +17,14 @@ import {
 } from '@angular/core';
 import { API_BASE } from '../../api-base';
 import { Hut } from '../../models/hut.model';
-import { ARTICLE_TARGET_CHARS, RouteMarks, SavedRoute } from '../../models/route.model';
+import {
+  ARTICLE_TARGET_CHARS,
+  ResearchItem,
+  RouteMarks,
+  SavedRoute,
+} from '../../models/route.model';
 import { articleStats, formatCount } from '../../utils/article.utils';
+import { outlineText } from '../../utils/outline.utils';
 import { ElevationService } from '../../services/elevation.service';
 import { SavedRoutesService } from '../../services/saved-routes.service';
 import {
@@ -30,18 +38,45 @@ import {
   routeElevationStats,
   sampleCountedRoute,
 } from '../../utils/route-profile.utils';
+import { MarkdownPreviewComponent } from '../markdown-preview/markdown-preview.component';
+import { ResearchChatComponent } from '../research-chat/research-chat.component';
 import { RouteMarksComponent } from '../route-marks/route-marks.component';
+import {
+  RESEARCH_KEY_HINTS,
+  ResearchOutlineComponent,
+} from '../research-outline/research-outline.component';
+import { SplitterComponent, SplitterSide } from '../splitter/splitter.component';
+import {
+  DEFAULT_WRITE_COL_SIZE,
+  PanelLayoutService,
+} from '../../services/panel-layout.service';
 
 interface RouteImageItem {
   name: string;
   url: string;
   kind: 'image' | 'video' | 'raw';
+  note: string;
 }
+
+/** Keep in sync with IMAGE_NOTE_MAX_CHARS in map-backend. */
+const IMAGE_NOTE_MAX_CHARS = 500;
+
+type NoteSaveState = 'idle' | 'saving' | 'saved' | 'error';
 
 type ArticleSaveState = 'idle' | 'dirty' | 'saving' | 'saved' | 'error';
 
 /** Idle time after the last keystroke before the article autosaves. */
 const ARTICLE_AUTOSAVE_MS = 1200;
+/** Idle time after the last research edit before it autosaves. */
+const RESEARCH_AUTOSAVE_MS = 800;
+const NO_RESEARCH: ResearchItem[] = [];
+
+/** px limits for the dividers: metadata height, writing column width, room left for the others. */
+const META_MIN_SIZE = 80;
+const ARTICLE_MIN_SIZE = 120;
+const WRITE_COL_MIN_SIZE = 280;
+const MEDIA_COL_MIN_SIZE = 256;
+
 /** Idle time before the screen-reader character count is announced. */
 const ARTICLE_ANNOUNCE_MS = 1000;
 
@@ -91,7 +126,13 @@ interface ChartMarkerLabel {
 
 @Component({
   selector: 'app-route-info-panel',
-  imports: [RouteMarksComponent],
+  imports: [
+    RouteMarksComponent,
+    ResearchOutlineComponent,
+    ResearchChatComponent,
+    SplitterComponent,
+    MarkdownPreviewComponent,
+  ],
   templateUrl: './route-info-panel.component.html',
   styleUrl: './route-info-panel.component.scss',
 })
@@ -115,9 +156,24 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
   @ViewChild('articleInput')
   private articleInput?: ElementRef<HTMLTextAreaElement>;
 
+  @ViewChild('columns')
+  private columnsElement?: ElementRef<HTMLElement>;
+
+  @ViewChild('info')
+  private infoElement?: ElementRef<HTMLElement>;
+
+  @ViewChild(ResearchOutlineComponent)
+  private researchOutline?: ResearchOutlineComponent;
+
   private readonly elevationService = inject(ElevationService);
   private readonly savedRoutes = inject(SavedRoutesService);
   private readonly resizeObserver = new ResizeObserver(() => this.updateChartLayout());
+  private readonly injector = inject(Injector);
+  private readonly layout = inject(PanelLayoutService);
+  private readonly columnsSize = signal({ width: 0, height: 0 });
+  /** Height of the metadata section as rendered, the divider's starting point. */
+  protected readonly infoHeight = signal(0);
+  private readonly sectionObserver = new ResizeObserver(() => this.measureSections());
   private loadGeneration = 0;
   private imagesLoadGeneration = 0;
   private profileRouteKey: string | null = null;
@@ -146,6 +202,84 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
   protected readonly articleStats = computed(() => articleStats(this.draftArticle()));
   protected readonly articleCharsLabel = computed(() => formatCount(this.articleStats().chars));
   protected readonly articleWordsLabel = computed(() => formatCount(this.articleStats().words));
+  /** Whether the article shows the rendered Markdown instead of the editor. */
+  protected readonly articlePreview = signal(false);
+
+  /** Id of the route the research draft belongs to; also resets the outline's undo history. */
+  protected researchRouteId: string | null = null;
+  private researchTimer: ReturnType<typeof setTimeout> | undefined;
+  private researchSaveSeq = 0;
+  protected readonly researchKeyHints = RESEARCH_KEY_HINTS;
+  protected readonly draftResearch = signal<ResearchItem[]>(NO_RESEARCH);
+  protected readonly researchSaveState = signal<ArticleSaveState>('idle');
+  protected readonly researchError = signal<string | null>(null);
+  protected readonly researchOpen = signal(false);
+  /** The research assistant chat beside the outline; session only, like its conversation. */
+  protected readonly researchChatOpen = signal(false);
+  /** The assistant is working: the outline is locked so its edits and yours don't collide. */
+  protected readonly researchChatBusy = signal(false);
+  protected readonly researchHasNotes = computed(() => countLines(this.draftResearch()) > 0);
+  /** Feedback on the copy button, back to "Copy" after a moment. */
+  protected readonly researchCopyState = signal<'idle' | 'copied' | 'failed'>('idle');
+  private researchCopyTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Unsaved outline edits are saved before the assistant sees (and edits) the outline. */
+  protected readonly flushResearchForChat = () => this.flushResearch();
+  /** What the folded research section shows next to its label. */
+  protected readonly researchClosedHint = computed(() => {
+    const count = countLines(this.draftResearch());
+    if (count === 0) {
+      return '+ Add research';
+    }
+    return count === 1 ? '1 note' : `${count} notes`;
+  });
+
+  protected readonly metaMin = META_MIN_SIZE;
+  protected readonly writeColMin = WRITE_COL_MIN_SIZE;
+  protected readonly metaMax = computed(() =>
+    Math.max(META_MIN_SIZE, this.columnsSize().height - ARTICLE_MIN_SIZE),
+  );
+  protected readonly writeColMax = computed(() =>
+    Math.max(WRITE_COL_MIN_SIZE, this.columnsSize().width - MEDIA_COL_MIN_SIZE),
+  );
+  /** The writing column as dragged, within what fits next to the images. */
+  /** Sections collapsed with a divider (only on wide panels, where the dividers are). */
+  protected readonly metaHidden = computed(() => this.layout.hidden().has('meta'));
+  protected readonly articleHidden = computed(() => this.layout.hidden().has('article'));
+  protected readonly writeColHidden = computed(() => this.layout.hidden().has('writeCol'));
+  protected readonly imagesHidden = computed(() => this.layout.hidden().has('images'));
+  /** Top row collapsed in hut-map: the chart block hides with it. */
+  protected readonly topHidden = computed(() => this.layout.hidden().has('top'));
+
+  /** Where the metadata divider is: at the top or bottom edge while a side is collapsed. */
+  protected readonly metaSplitSize = computed(() =>
+    this.metaHidden() ? 0 : this.articleHidden() ? this.columnsSize().height : this.infoHeight(),
+  );
+  protected readonly metaCollapsed = computed<SplitterSide | null>(() =>
+    this.metaHidden() ? 'before' : this.articleHidden() ? 'after' : null,
+  );
+  protected readonly colSplitSize = computed(() =>
+    this.writeColHidden() ? 0 : this.imagesHidden() ? this.columnsSize().width : this.writeColSize(),
+  );
+  protected readonly colCollapsed = computed<SplitterSide | null>(() =>
+    this.writeColHidden() ? 'before' : this.imagesHidden() ? 'after' : null,
+  );
+
+  protected readonly writeColSize = computed(() => {
+    const max = this.columnsSize().width > 0 ? this.writeColMax() : Number.POSITIVE_INFINITY;
+    return Math.min(Math.max(this.layout.writeColSize(), WRITE_COL_MIN_SIZE), max);
+  });
+  /** Row size of the metadata section: as dragged, or as tall as its content (at most about half). */
+  protected readonly metaSizeCss = computed(() => {
+    if (this.metaHidden()) {
+      return '0px';
+    }
+    const size = this.layout.metaSize();
+    if (size == null) {
+      return null;
+    }
+    const max = this.columnsSize().height > 0 ? this.metaMax() : Number.POSITIVE_INFINITY;
+    return `${Math.min(Math.max(size, META_MIN_SIZE), max)}px`;
+  });
 
   protected readonly loading = signal(true);
   protected readonly error = signal<string | null>(null);
@@ -162,6 +296,12 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
   protected readonly lightboxUrl = signal<string | null>(null);
   protected readonly lightboxName = signal<string | null>(null);
   protected readonly lightboxKind = signal<'image' | 'video' | 'raw' | null>(null);
+  protected readonly noteMaxChars = IMAGE_NOTE_MAX_CHARS;
+  protected readonly noteDraft = signal('');
+  protected readonly noteSaveState = signal<NoteSaveState>('idle');
+  protected readonly noteError = signal<string | null>(null);
+  /** Route the open lightbox image belongs to; the panel can switch routes underneath it. */
+  private lightboxRouteId: string | null = null;
   protected readonly profileSamples = signal<ProfileSample[]>([]);
   protected readonly routeMarkers = signal<RouteMarkerOnProfile[]>([]);
   protected readonly totalKm = signal(0);
@@ -216,6 +356,11 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
     });
 
     effect(() => {
+      const route = this.route();
+      untracked(() => this.syncResearchFromRoute(route));
+    });
+
+    effect(() => {
       this.profileSamples();
       this.routeMarkers();
       this.chartLayout();
@@ -228,21 +373,200 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
       this.resizeObserver.observe(this.chartContainer.nativeElement);
       this.updateChartLayout();
     }
+    if (this.columnsElement && this.infoElement) {
+      this.sectionObserver.observe(this.columnsElement.nativeElement);
+      this.sectionObserver.observe(this.infoElement.nativeElement);
+      this.measureSections();
+    }
   }
 
   ngOnDestroy(): void {
     this.resizeObserver.disconnect();
+    this.sectionObserver.disconnect();
     clearTimeout(this.articleAnnounceTimer);
-    // The save runs in the root service, so it completes after the panel closes.
+    clearTimeout(this.researchCopyTimer);
+    // The saves run in the root service, so they complete after the panel closes.
     void this.flushArticle();
+    void this.flushResearch();
   }
 
   @HostListener('window:beforeunload', ['$event'])
   protected onBeforeUnload(event: BeforeUnloadEvent): void {
-    const state = this.articleSaveState();
-    if (state === 'dirty' || state === 'saving' || state === 'error') {
+    const pending = (state: ArticleSaveState) =>
+      state === 'dirty' || state === 'saving' || state === 'error';
+    const article = pending(this.articleSaveState());
+    const research = pending(this.researchSaveState());
+    if (article) {
       void this.flushArticle();
+    }
+    if (research) {
+      void this.flushResearch();
+    }
+    if (article || research) {
       event.preventDefault();
+    }
+  }
+
+  // --- Research ------------------------------------------------------------------------------
+
+  protected toggleResearch(): void {
+    const open = !this.researchOpen();
+    this.researchOpen.set(open);
+    if (open && countLines(this.draftResearch()) === 0) {
+      // Nothing to show yet: start the first note right away.
+      afterNextRender(() => this.researchOutline?.add(), { injector: this.injector });
+    }
+  }
+
+  /** Copies all research notes, folded ones too, as an indented bullet list. */
+  protected async copyResearch(): Promise<void> {
+    clearTimeout(this.researchCopyTimer);
+    try {
+      await navigator.clipboard.writeText(outlineText(this.draftResearch()));
+      this.researchCopyState.set('copied');
+    } catch {
+      this.researchCopyState.set('failed');
+    }
+    this.researchCopyTimer = setTimeout(() => this.researchCopyState.set('idle'), 2000);
+  }
+
+  protected toggleResearchChat(): void {
+    const open = !this.researchChatOpen();
+    this.researchChatOpen.set(open);
+    if (open) {
+      this.researchOpen.set(true);
+    }
+  }
+
+  /** The assistant changed the outline; the backend has already saved it. */
+  protected onChatResearch(items: ResearchItem[]): void {
+    const routeId = this.researchRouteId;
+    if (!routeId) {
+      return;
+    }
+    clearTimeout(this.researchTimer);
+    this.researchTimer = undefined;
+    this.researchSaveSeq++;
+    this.researchOutline?.applyExternal(items);
+    this.draftResearch.set(items);
+    this.savedRoutes.setLocalResearch(routeId, items);
+    this.researchSaveState.set('saved');
+    this.researchError.set(null);
+  }
+
+  protected onResearchChange(items: ResearchItem[]): void {
+    this.draftResearch.set(items);
+    this.researchSaveState.set('dirty');
+    clearTimeout(this.researchTimer);
+    this.researchTimer = setTimeout(() => void this.flushResearch(), RESEARCH_AUTOSAVE_MS);
+  }
+
+  protected retryResearchSave(): void {
+    void this.flushResearch();
+  }
+
+  /** Saves the research draft to the route it belongs to, if there is anything unsaved. */
+  private flushResearch(): Promise<void> {
+    clearTimeout(this.researchTimer);
+    this.researchTimer = undefined;
+
+    const routeId = this.researchRouteId;
+    const state = this.researchSaveState();
+    if (!routeId || (state !== 'dirty' && state !== 'error')) {
+      return Promise.resolve();
+    }
+
+    const research = this.draftResearch();
+    const seq = ++this.researchSaveSeq;
+    const isCurrent = () => this.researchRouteId === routeId && seq === this.researchSaveSeq;
+
+    this.researchSaveState.set('saving');
+    this.researchError.set(null);
+
+    return this.savedRoutes.saveResearch(routeId, research).then(
+      () => {
+        if (isCurrent() && this.researchSaveState() === 'saving') {
+          this.researchSaveState.set('saved');
+        }
+      },
+      (err: unknown) => {
+        const message = err instanceof Error ? err.message : 'Failed to save research';
+        if (isCurrent()) {
+          this.researchSaveState.set('error');
+          this.researchError.set(message);
+        } else {
+          console.error(`Research for route ${routeId} could not be saved:`, message);
+        }
+      },
+    );
+  }
+
+  private syncResearchFromRoute(route: SavedRoute): void {
+    const stored = route.research ?? NO_RESEARCH;
+    if (route.id !== this.researchRouteId) {
+      // Switching routes: save the previous draft to its own route first.
+      void this.flushResearch();
+      this.researchSaveSeq++;
+      this.researchRouteId = route.id;
+      this.draftResearch.set(stored);
+      this.researchSaveState.set('idle');
+      this.researchError.set(null);
+      this.researchOpen.set(countLines(stored) > 0);
+      return;
+    }
+
+    const state = this.researchSaveState();
+    if ((state === 'idle' || state === 'saved') && stored !== this.draftResearch()) {
+      this.draftResearch.set(stored);
+    }
+  }
+
+  // --- Section sizes -------------------------------------------------------------------------
+
+  protected onMetaSizeChange(size: number): void {
+    this.layout.show('meta', 'article');
+    this.layout.setMetaSize(size);
+  }
+
+  protected resetMetaSize(): void {
+    this.layout.show('meta', 'article');
+    this.layout.setMetaSize(null);
+  }
+
+  protected onMetaCollapse(side: SplitterSide): void {
+    this.layout.hide(side === 'before' ? 'meta' : 'article');
+  }
+
+  protected onWriteColSizeChange(size: number): void {
+    this.layout.show('writeCol', 'images');
+    this.layout.setWriteColSize(size);
+  }
+
+  protected resetWriteColSize(): void {
+    this.layout.show('writeCol', 'images');
+    this.layout.setWriteColSize(DEFAULT_WRITE_COL_SIZE);
+  }
+
+  protected onColCollapse(side: SplitterSide): void {
+    this.layout.hide(side === 'before' ? 'writeCol' : 'images');
+  }
+
+  protected showSections(...sections: ('meta' | 'article' | 'writeCol' | 'images')[]): void {
+    this.layout.show(...sections);
+  }
+
+  private measureSections(): void {
+    const columns = this.columnsElement?.nativeElement;
+    const info = this.infoElement?.nativeElement;
+    if (columns) {
+      const next = { width: columns.clientWidth, height: columns.clientHeight };
+      const current = this.columnsSize();
+      if (next.width !== current.width || next.height !== current.height) {
+        this.columnsSize.set(next);
+      }
+    }
+    if (info) {
+      this.infoHeight.set(info.getBoundingClientRect().height);
     }
   }
 
@@ -279,6 +603,19 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
   protected onArticleBlur(): void {
     this.articleFocused.set(false);
     void this.flushArticle();
+  }
+
+  protected toggleArticlePreview(): void {
+    const preview = !this.articlePreview();
+    this.articlePreview.set(preview);
+    if (preview) {
+      void this.flushArticle();
+    } else {
+      queueMicrotask(() => {
+        this.autosizeArticle();
+        this.articleInput?.nativeElement.focus();
+      });
+    }
   }
 
   protected retryArticleSave(): void {
@@ -528,15 +865,94 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
   }
 
   protected openLightbox(image: RouteImageItem): void {
+    this.lightboxRouteId = this.route().id;
     this.lightboxUrl.set(image.url);
     this.lightboxName.set(image.name);
     this.lightboxKind.set(image.kind);
+    this.noteDraft.set(image.note);
+    this.noteSaveState.set('idle');
+    this.noteError.set(null);
   }
 
   protected closeLightbox(): void {
+    void this.commitNote();
+    this.lightboxRouteId = null;
     this.lightboxUrl.set(null);
     this.lightboxName.set(null);
     this.lightboxKind.set(null);
+  }
+
+  protected onNoteInput(event: Event): void {
+    this.noteDraft.set((event.target as HTMLTextAreaElement).value);
+    if (this.noteSaveState() !== 'saving') {
+      this.noteSaveState.set('idle');
+    }
+  }
+
+  protected onNoteKeydown(event: KeyboardEvent): void {
+    const saveShortcut =
+      (event.key === 'Enter' || event.key.toLowerCase() === 's') && (event.ctrlKey || event.metaKey);
+    if (saveShortcut) {
+      event.preventDefault();
+      void this.commitNote();
+    }
+  }
+
+  /** Saves the lightbox note if it differs from the stored one. Safe to call repeatedly. */
+  protected async commitNote(): Promise<void> {
+    const routeId = this.lightboxRouteId;
+    const name = this.lightboxName();
+    if (!routeId || !name) {
+      return;
+    }
+
+    const note = this.noteDraft().trim();
+    const stored = this.images().find((image) => image.name === name)?.note ?? '';
+    if (note === stored) {
+      return;
+    }
+
+    // Store optimistically so a second commit (blur, then close) doesn't resend.
+    this.setImageNote(routeId, name, note);
+    this.noteSaveState.set('saving');
+    this.noteError.set(null);
+
+    try {
+      const response = await fetch(
+        `${API_BASE}/routes/${encodeURIComponent(routeId)}/images/${encodeURIComponent(name)}/note`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ note }),
+        },
+      );
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(body?.error ?? `Failed to save note (${response.status})`);
+      }
+      if (this.isLightboxFor(routeId, name)) {
+        this.noteSaveState.set('saved');
+      }
+    } catch (err) {
+      this.setImageNote(routeId, name, stored);
+      if (this.isLightboxFor(routeId, name)) {
+        this.noteSaveState.set('error');
+        this.noteError.set(err instanceof Error ? err.message : 'Failed to save note');
+      }
+    }
+  }
+
+  private isLightboxFor(routeId: string, name: string): boolean {
+    return this.lightboxRouteId === routeId && this.lightboxName() === name;
+  }
+
+  private setImageNote(routeId: string, name: string, note: string): void {
+    if (this.route().id !== routeId) {
+      return;
+    }
+    this.images.update((images) =>
+      images.map((image) => (image.name === name ? { ...image, note } : image)),
+    );
   }
 
   protected lightboxDownloadUrl(): string | null {
@@ -594,7 +1010,8 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
           item.kind === 'image' || item.kind === 'video' || item.kind === 'raw'
             ? item.kind
             : 'image';
-        items.push({ name: item.name, url: item.url, kind });
+        const note = typeof item.note === 'string' ? item.note : '';
+        items.push({ name: item.name, url: item.url, kind, note });
       }
 
       if (generation !== this.imagesLoadGeneration) {
@@ -940,4 +1357,12 @@ function buildTicks(
     });
   }
   return ticks;
+}
+
+/** Lines with any text, at any depth. */
+function countLines(items: readonly ResearchItem[]): number {
+  return items.reduce(
+    (sum, item) => sum + (item.text.trim() ? 1 : 0) + countLines(item.children),
+    0,
+  );
 }

@@ -116,7 +116,22 @@ export interface SavedRoute {
   imageFolder?: string;
   /** Markdown article about the hike. Soft target: {@link ARTICLE_TARGET_CHARS} characters. */
   article?: string;
+  /** Research notes as a foldable outline, gathered before writing the article. */
+  research?: ResearchItem[];
 }
+
+/** One line of the research outline. */
+export interface ResearchItem {
+  id: string;
+  text: string;
+  children: ResearchItem[];
+  collapsed?: boolean;
+}
+
+/** Keep in sync with RESEARCH_* in map-backend/src/utils.ts. */
+export const RESEARCH_MAX_CHARS = 50000;
+export const RESEARCH_MAX_DEPTH = 12;
+export const RESEARCH_MAX_ITEMS = 2000;
 
 /** Soft length target for a route article (counter warns, nothing is truncated). */
 export const ARTICLE_TARGET_CHARS = 5000;

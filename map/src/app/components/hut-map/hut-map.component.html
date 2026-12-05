@@ -154,8 +154,11 @@
   </aside>
 
   <div
+    #mapArea
     class="map-area"
     [class.map-area--route-open]="selectedRoute() && !planner.planning()"
+    [class.map-area--top-hidden]="selectedRoute() && !planner.planning() && topHidden()"
+    [style.--route-profile-size.px]="selectedRoute() && !planner.planning() ? topSize() : null"
   >
     <div class="map-stage">
       <div
@@ -274,6 +277,35 @@
 
     @if (selectedRoute(); as route) {
       @if (!planner.planning()) {
+        <app-splitter
+          class="map-area__split"
+          orientation="row"
+          label="Resize map and elevation profile"
+          [size]="topSize()"
+          [min]="topMin"
+          [max]="topMax()"
+          [collapsible]="['before']"
+          [collapsed]="topHidden() ? 'before' : null"
+          (sizeChange)="onTopSizeChange($event)"
+          (collapse)="onTopCollapse($event)"
+          (reset)="resetTopSize()"
+        >
+          @if (topHidden()) {
+            <span class="map-area__restore">
+              <button type="button" class="splitter-restore" (click)="showTop()">
+                ▾ Map &amp; profile
+              </button>
+              <button
+                type="button"
+                class="splitter-restore"
+                aria-label="Close route details"
+                (click)="closeRouteInfo()"
+              >
+                ×
+              </button>
+            </span>
+          }
+        </app-splitter>
         <app-route-info-panel
           [route]="route"
           [huts]="huts"

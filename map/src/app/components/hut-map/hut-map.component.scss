@@ -290,8 +290,35 @@
   display: grid;
   grid-template:
     'map chart' var(--route-profile-size)
-    'meta meta' 1fr
+    'split split' auto
+    'meta meta' minmax(0, 1fr)
     / var(--route-profile-size) 1fr;
+}
+
+.map-area__split {
+  grid-area: split;
+}
+
+// Map and chart collapsed: the row is 0 tall, the map stays alive (hidden) for when it comes back.
+.map-area--top-hidden .map-stage,
+.map-area--top-hidden ::ng-deep .route-info-panel__chart-block {
+  visibility: hidden;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+}
+
+.map-area__restore {
+  position: absolute;
+  top: 0.35rem;
+  right: 0.75rem;
+  display: flex;
+  gap: 0.35rem;
+}
+
+// Restore buttons are absolutely placed by the splitter style; here they sit side by side.
+.map-area__restore ::ng-deep .splitter-restore {
+  position: static;
 }
 
 .map-area--route-open ::ng-deep .leaflet-control-attribution {

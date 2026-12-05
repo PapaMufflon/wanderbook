@@ -1,0 +1,51 @@
+<div class="research-chat">
+  <div class="research-chat__head">
+    <span class="research-chat__title">Research assistant</span>
+    @if (entries().length > 0) {
+      <button type="button" class="research-chat__link" (click)="clear()">Clear</button>
+    }
+  </div>
+
+  <div #log class="research-chat__log" aria-live="polite">
+    @if (entries().length === 0) {
+      <p class="research-chat__empty">
+        Ask Claude to look things up for this route (huts, transport, conditions) or to tidy the
+        notes. It edits the outline directly; Ctrl+Z in the outline undoes an edit.
+      </p>
+    }
+    @for (entry of entries(); track $index) {
+      <!-- Kept on one line: the text is pre-wrap, so template whitespace would show. -->
+      <!-- prettier-ignore -->
+      <div class="research-chat__message" [class.research-chat__message--user]="entry.role === 'user'" [class.research-chat__message--error]="entry.error">@for (segment of segments(entry.text); track $index) {@if (segment.isLink) {<a [href]="segment.text" target="_blank" rel="noopener noreferrer">{{ segment.text }}</a>} @else {<span>{{ segment.text }}</span>}}</div>
+    }
+    @if (status(); as text) {
+      <p class="research-chat__status">{{ text }}</p>
+    }
+  </div>
+
+  <div class="research-chat__compose">
+    <textarea
+      #inputBox
+      class="research-chat__input"
+      rows="2"
+      placeholder="Ask about this route… (Enter sends, Shift+Enter new line)"
+      aria-label="Message to the research assistant"
+      [value]="draft()"
+      [disabled]="!routeId()"
+      (input)="onInput($event)"
+      (keydown)="onKeydown($event)"
+    ></textarea>
+    @if (busy()) {
+      <button type="button" class="research-chat__button" (click)="stop()">Stop</button>
+    } @else {
+      <button
+        type="button"
+        class="research-chat__button research-chat__button--primary"
+        [disabled]="!draft().trim() || !routeId()"
+        (click)="send()"
+      >
+        Send
+      </button>
+    }
+  </div>
+</div>
