@@ -1,0 +1,6 @@
+# Secrets
+.token
+
+# Local editor / agent settings
+.claude/settings.local.json
+.cursor/

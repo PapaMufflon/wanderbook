@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "wanderbook": {
+      "type": "http",
+      "url": "http://localhost:3001/mcp"
+    }
+  }
+}
