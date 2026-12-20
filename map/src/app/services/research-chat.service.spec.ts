@@ -23,6 +23,24 @@ describe('parseSseChunk', () => {
     expect(events).toEqual([{ type: 'error', message: 'nope' }]);
   });
 
+  it('parses route events and drops incomplete ones', () => {
+    const route = {
+      waypoints: [{ id: 'a', lat: 47, lng: 11 }],
+      geometry: [[47, 11]],
+      segments: [{ geometry: [[47, 11]], sacScale: 'T2' }],
+    };
+    const { events } = parseSseChunk(
+      `event: route
+data: ${JSON.stringify({ route })}
+
+event: route
+data: {"route":{"waypoints":[]}}
+
+`,
+    );
+    expect(events).toEqual([{ type: 'route', route } as never]);
+  });
+
   it('skips malformed and unknown events', () => {
     const { events } = parseSseChunk(
       'event: text\ndata: {oops\n\nevent: ping\ndata: {}\n\nevent: done\ndata: {}\n\n',

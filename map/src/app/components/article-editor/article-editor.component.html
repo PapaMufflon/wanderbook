@@ -1,0 +1,46 @@
+<div class="article-editor__head">
+  <label class="article-editor__label" [attr.for]="'article-' + docId()">{{ label() }}</label>
+  <button
+    type="button"
+    class="article-editor__toggle"
+    [attr.aria-pressed]="preview()"
+    (click)="togglePreview()"
+  >
+    {{ preview() ? 'Bearbeiten' : 'Vorschau' }}
+  </button>
+</div>
+
+@if (preview()) {
+  <app-markdown-preview
+    lang="de"
+    label="Vorschau des Buchtexts"
+    emptyLabel="Noch nichts zu sehen."
+    [text]="draft()"
+    (dblclick)="togglePreview()"
+  />
+}
+
+<textarea
+  #textarea
+  [hidden]="preview()"
+  [id]="'article-' + docId()"
+  class="article-editor__input"
+  lang="de"
+  spellcheck="true"
+  autocomplete="off"
+  [value]="draft()"
+  [placeholder]="placeholder()"
+  (input)="onInput($event)"
+  (focus)="onFocus()"
+  (blur)="onBlur()"
+  (keydown)="onKeydown($event)"
+></textarea>
+
+<p class="article-editor__footer">
+  {{ wordsLabel() }} {{ stats().words === 1 ? 'Wort' : 'Wörter' }}
+  @if (stats().readMinutes > 0) {
+    · ~{{ stats().readMinutes }} Min. Lesezeit
+  }
+  <span class="article-editor__hint">Markdown · speichert automatisch · Ctrl+S</span>
+</p>
+<span class="article-editor__sr-only" aria-live="polite">{{ announcement() }}</span>

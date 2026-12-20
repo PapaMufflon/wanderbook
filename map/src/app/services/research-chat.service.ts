@@ -1,12 +1,13 @@
 import { Injectable } from '@angular/core';
 import { API_BASE } from '../api-base';
-import { ResearchItem } from '../models/route.model';
+import { ResearchItem, RouteGeometry } from '../models/route.model';
 
 export type ResearchChatEvent =
   | { type: 'session'; sessionId: string }
   | { type: 'text'; text: string }
   | { type: 'status'; text: string }
   | { type: 'research'; research: ResearchItem[] }
+  | { type: 'route'; route: RouteGeometry }
   | { type: 'done' }
   | { type: 'error'; message: string };
 
@@ -56,13 +57,28 @@ export function parseSseChunk(buffer: string): { events: ResearchChatEvent[]; re
           events.push({ type: 'research', research: payload['research'] as ResearchItem[] });
         }
         break;
+      case 'route': {
+        const route = payload['route'] as Partial<RouteGeometry> | undefined;
+        if (
+          route &&
+          Array.isArray(route.waypoints) &&
+          Array.isArray(route.geometry) &&
+          Array.isArray(route.segments)
+        ) {
+          events.push({
+            type: 'route',
+            route: { waypoints: route.waypoints, geometry: route.geometry, segments: route.segments },
+          });
+        }
+        break;
+      }
       case 'done':
         events.push({ type: 'done' });
         break;
       case 'error':
         events.push({
           type: 'error',
-          message: typeof payload['message'] === 'string' ? payload['message'] : 'Chat failed',
+          message: typeof payload['message'] === 'string' ? payload['message'] : 'Chat fehlgeschlagen',
         });
         break;
     }
@@ -71,7 +87,7 @@ export function parseSseChunk(buffer: string): { events: ResearchChatEvent[]; re
 }
 
 /**
- * Talks to the backend's research assistant (Claude Code run by the backend). The conversation
+ * Talks to the backend's route assistant (Claude Code run by the backend). The conversation
  * itself lives in that Claude Code session; each message continues it by `sessionId`.
  */
 @Injectable({ providedIn: 'root' })
@@ -93,7 +109,7 @@ export class ResearchChatService {
     );
     if (!response.ok || !response.body) {
       const body = (await response.json().catch(() => null)) as { error?: string } | null;
-      throw new Error(body?.error ?? `Chat request failed (${response.status})`);
+      throw new Error(body?.error ?? `Chat-Anfrage fehlgeschlagen (${response.status})`);
     }
 
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();

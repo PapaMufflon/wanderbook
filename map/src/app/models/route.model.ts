@@ -15,9 +15,9 @@ export function isWaypointLink(value: unknown): value is WaypointLink {
 export function waypointLinkLabel(link: WaypointLink): string {
   switch (link) {
     case 'hike':
-      return 'Hiking';
+      return 'Zu Fuss';
     case 'transit':
-      return 'Public transport';
+      return 'ÖV';
   }
 }
 
@@ -27,6 +27,11 @@ export interface Waypoint {
   lng: number;
   /** How this waypoint is reached from the previous one. Defaults to `hike`. */
   link?: WaypointLink;
+  /**
+   * The day ends here: the hiker sleeps at this waypoint. Splits a multi-day
+   * hike into days. Ignored on the first and last waypoint.
+   */
+  overnight?: boolean;
 }
 
 export type RouteSegmentScale = SacScale | 'road' | 'unknown';
@@ -95,11 +100,11 @@ export function normalizeRouteMarks(route: {
 export function routeMarkLabel(key: RouteMarkKey): string {
   switch (key) {
     case 'hike':
-      return 'Hike';
+      return 'Gewandert';
     case 'photo':
-      return 'Photo';
+      return 'Fotos';
     case 'text':
-      return 'Text';
+      return 'Text fertig';
   }
 }
 
@@ -118,7 +123,12 @@ export interface SavedRoute {
   article?: string;
   /** Research notes as a foldable outline, gathered before writing the article. */
   research?: ResearchItem[];
+  /** Planned and saved by an AI assistant (the MCP save_tour tool); shown as an "AI" pill. */
+  aiGenerated?: boolean;
 }
+
+/** The parts of a route that change when its path changes (e.g. an edit by the route assistant). */
+export type RouteGeometry = Pick<SavedRoute, 'waypoints' | 'geometry'> & { segments: RouteSegment[] };
 
 /** One line of the research outline. */
 export interface ResearchItem {
@@ -137,27 +147,3 @@ export const RESEARCH_MAX_ITEMS = 2000;
 export const ARTICLE_TARGET_CHARS = 5000;
 /** Hard sanity cap enforced on load / by the backend. */
 export const ARTICLE_MAX_CHARS = 50000;
-
-/** Fewer checked marks first; then older `createdAt`. Applied on load only. */
-export function compareRoutesByMarks(a: SavedRoute, b: SavedRoute): number {
-  const marksDiff = countRouteMarks(a.marks) - countRouteMarks(b.marks);
-  if (marksDiff !== 0) {
-    return marksDiff;
-  }
-  return a.createdAt.localeCompare(b.createdAt);
-}
-
-function countRouteMarks(marks: RouteMarks | undefined): number {
-  if (!marks) {
-    return 0;
-  }
-  return (marks.hike ? 1 : 0) + (marks.photo ? 1 : 0) + (marks.text ? 1 : 0);
-}
-
-export interface RoutePathResult {
-  geometry: [number, number][];
-  segments: RouteSegment[];
-  found: boolean;
-  /** True when one or more hops were joined by a straight line (no graph path). */
-  usedDirectConnect?: boolean;
-}

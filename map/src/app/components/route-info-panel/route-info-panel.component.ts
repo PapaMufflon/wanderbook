@@ -20,25 +20,32 @@ import { Hut } from '../../models/hut.model';
 import {
   ARTICLE_TARGET_CHARS,
   ResearchItem,
+  RouteGeometry,
   RouteMarks,
   SavedRoute,
 } from '../../models/route.model';
-import { articleStats, formatCount } from '../../utils/article.utils';
-import { outlineText } from '../../utils/outline.utils';
+import { countBookChars } from '../../utils/book.utils';
+import { countLines, outlineText } from '../../utils/outline.utils';
 import { ElevationService } from '../../services/elevation.service';
 import { SavedRoutesService } from '../../services/saved-routes.service';
 import {
   ProfileSample,
   RouteElevationStats,
   RouteMarkerOnProfile,
+  RouteDay,
   buildRouteMarkers,
   countedRouteLengthKm,
+  formatWalkingHours,
   interpolateElevationAtDistance,
   routeElevationChange,
   routeElevationStats,
   sampleCountedRoute,
+  splitRouteIntoDays,
 } from '../../utils/route-profile.utils';
-import { MarkdownPreviewComponent } from '../markdown-preview/markdown-preview.component';
+import { ArticleEditorComponent, SaveStatus } from '../article-editor/article-editor.component';
+import { EditorHeaderComponent } from '../editor-header/editor-header.component';
+import { BookActionsService } from '../../services/book-actions.service';
+import { BookNavigationService, entryKey } from '../../services/book-navigation.service';
 import { ResearchChatComponent } from '../research-chat/research-chat.component';
 import { RouteMarksComponent } from '../route-marks/route-marks.component';
 import {
@@ -65,8 +72,6 @@ type NoteSaveState = 'idle' | 'saving' | 'saved' | 'error';
 
 type ArticleSaveState = 'idle' | 'dirty' | 'saving' | 'saved' | 'error';
 
-/** Idle time after the last keystroke before the article autosaves. */
-const ARTICLE_AUTOSAVE_MS = 1200;
 /** Idle time after the last research edit before it autosaves. */
 const RESEARCH_AUTOSAVE_MS = 800;
 const NO_RESEARCH: ResearchItem[] = [];
@@ -76,14 +81,6 @@ const META_MIN_SIZE = 80;
 const ARTICLE_MIN_SIZE = 120;
 const WRITE_COL_MIN_SIZE = 280;
 const MEDIA_COL_MIN_SIZE = 256;
-
-/** Idle time before the screen-reader character count is announced. */
-const ARTICLE_ANNOUNCE_MS = 1000;
-
-const SUPPORTS_FIELD_SIZING =
-  typeof CSS !== 'undefined' && typeof CSS.supports === 'function'
-    ? CSS.supports('field-sizing', 'content')
-    : false;
 
 interface ChartLayout {
   width: number;
@@ -116,6 +113,18 @@ interface MarkerPoint {
   distanceLabelX: number;
 }
 
+/** Vertical divider in the profile where one day ends and the next starts. */
+interface DayBoundary {
+  x: number;
+  label: string;
+}
+
+/** "Day n" caption centred over a day's stretch of the profile. */
+interface DayCaption {
+  x: number;
+  label: string;
+}
+
 interface ChartMarkerLabel {
   id: string;
   label: string;
@@ -131,7 +140,8 @@ interface ChartMarkerLabel {
     ResearchOutlineComponent,
     ResearchChatComponent,
     SplitterComponent,
-    MarkdownPreviewComponent,
+    ArticleEditorComponent,
+    EditorHeaderComponent,
   ],
   templateUrl: './route-info-panel.component.html',
   styleUrl: './route-info-panel.component.scss',
@@ -147,14 +157,11 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
   @ViewChild('chartSvg')
   private chartSvg?: ElementRef<SVGSVGElement>;
 
-  @ViewChild('nameInput')
-  private nameInput?: ElementRef<HTMLInputElement>;
-
   @ViewChild('folderInput')
   private folderInput?: ElementRef<HTMLInputElement>;
 
-  @ViewChild('articleInput')
-  private articleInput?: ElementRef<HTMLTextAreaElement>;
+  @ViewChild(ArticleEditorComponent)
+  private articleEditor?: ArticleEditorComponent;
 
   @ViewChild('columns')
   private columnsElement?: ElementRef<HTMLElement>;
@@ -166,6 +173,23 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
   private researchOutline?: ResearchOutlineComponent;
 
   private readonly elevationService = inject(ElevationService);
+  private readonly navigation = inject(BookNavigationService);
+  protected readonly actions = inject(BookActionsService);
+
+  // --- Header and book text (shared with the text chapters) ----------------------------------
+  protected readonly articleTarget = ARTICLE_TARGET_CHARS;
+  /** The article as typed, for the header's count and the sidebar. */
+  protected readonly draftArticle = signal('');
+  protected readonly articleChars = computed(() => countBookChars(this.draftArticle()));
+  protected readonly articleStatus = signal<SaveStatus>({ state: 'idle', error: null });
+  protected readonly saveArticle = (id: string, text: string) =>
+    this.savedRoutes.saveArticle(id, text);
+  /** Photos for the book (images and raw files, no videos). */
+  protected readonly imageCount = computed(
+    () => this.images().filter((image) => image.kind !== 'video').length,
+  );
+  /** Name before typing started, to go back to on Escape or a failed save. */
+  private storedName: string | null = null;
   private readonly savedRoutes = inject(SavedRoutesService);
   private readonly resizeObserver = new ResizeObserver(() => this.updateChartLayout());
   private readonly injector = inject(Injector);
@@ -177,33 +201,13 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
   private loadGeneration = 0;
   private imagesLoadGeneration = 0;
   private profileRouteKey: string | null = null;
-  private renaming = false;
   private savingFolder = false;
   protected savingMarks = false;
-
-  /** Id of the route the article draft belongs to. */
-  private articleRouteId: string | null = null;
-  private articleTimer: ReturnType<typeof setTimeout> | undefined;
-  private articleAnnounceTimer: ReturnType<typeof setTimeout> | undefined;
-  private articleSaveSeq = 0;
 
   private readonly imageSource = computed(
     () => ({ id: this.route().id, folder: this.route().imageFolder }),
     { equal: (a, b) => a.id === b.id && a.folder === b.folder },
   );
-
-  protected readonly articleTarget = ARTICLE_TARGET_CHARS;
-  protected readonly articleTargetLabel = formatCount(ARTICLE_TARGET_CHARS);
-  protected readonly draftArticle = signal('');
-  protected readonly articleFocused = signal(false);
-  protected readonly articleSaveState = signal<ArticleSaveState>('idle');
-  protected readonly articleError = signal<string | null>(null);
-  protected readonly articleAnnouncement = signal('');
-  protected readonly articleStats = computed(() => articleStats(this.draftArticle()));
-  protected readonly articleCharsLabel = computed(() => formatCount(this.articleStats().chars));
-  protected readonly articleWordsLabel = computed(() => formatCount(this.articleStats().words));
-  /** Whether the article shows the rendered Markdown instead of the editor. */
-  protected readonly articlePreview = signal(false);
 
   /** Id of the route the research draft belongs to; also resets the outline's undo history. */
   protected researchRouteId: string | null = null;
@@ -228,9 +232,9 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
   protected readonly researchClosedHint = computed(() => {
     const count = countLines(this.draftResearch());
     if (count === 0) {
-      return '+ Add research';
+      return '+ Recherche hinzufügen';
     }
-    return count === 1 ? '1 note' : `${count} notes`;
+    return count === 1 ? '1 Notiz' : `${count} Notizen`;
   });
 
   protected readonly metaMin = META_MIN_SIZE;
@@ -283,9 +287,6 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
 
   protected readonly loading = signal(true);
   protected readonly error = signal<string | null>(null);
-  protected readonly nameFocused = signal(false);
-  protected readonly draftName = signal('');
-  protected readonly renameError = signal<string | null>(null);
   protected readonly folderFocused = signal(false);
   protected readonly draftFolder = signal('');
   protected readonly folderError = signal<string | null>(null);
@@ -321,19 +322,19 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
   protected readonly hutDistanceLabels = signal<AxisTick[]>([]);
   protected readonly markerPoints = signal<MarkerPoint[]>([]);
   protected readonly markerLabels = signal<ChartMarkerLabel[]>([]);
+  /** Days of a multi-day hike, split at overnight waypoints; empty for a one-day route. */
+  protected readonly days = computed<RouteDay[]>(() =>
+    splitRouteIntoDays(this.route(), this.profileSamples()),
+  );
+  protected readonly dayBoundaries = signal<DayBoundary[]>([]);
+  protected readonly dayCaptions = signal<DayCaption[]>([]);
+  protected readonly formatWalkingHours = formatWalkingHours;
 
   constructor() {
     effect(() => {
       const route = this.route();
       const huts = this.huts();
       void this.loadProfile(route, huts);
-    });
-
-    effect(() => {
-      const name = this.route().name;
-      if (!this.nameFocused()) {
-        this.draftName.set(name);
-      }
     });
 
     effect(() => {
@@ -350,9 +351,11 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
       untracked(() => void this.loadImages(id, folder));
     });
 
+    // Publish the draft for the sidebar's count.
     effect(() => {
-      const route = this.route();
-      untracked(() => this.syncArticleFromRoute(route));
+      const key = entryKey('tour', this.route().id);
+      const text = this.draftArticle();
+      untracked(() => this.navigation.setLiveDraft(key, { text }));
     });
 
     effect(() => {
@@ -363,6 +366,7 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
     effect(() => {
       this.profileSamples();
       this.routeMarkers();
+      this.days();
       this.chartLayout();
       this.rebuildChart();
     });
@@ -383,26 +387,19 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
   ngOnDestroy(): void {
     this.resizeObserver.disconnect();
     this.sectionObserver.disconnect();
-    clearTimeout(this.articleAnnounceTimer);
     clearTimeout(this.researchCopyTimer);
     // The saves run in the root service, so they complete after the panel closes.
-    void this.flushArticle();
+    // (The article editor saves its own draft when it goes.)
     void this.flushResearch();
+    this.navigation.clearLiveDraft(entryKey('tour', this.route().id));
   }
 
   @HostListener('window:beforeunload', ['$event'])
   protected onBeforeUnload(event: BeforeUnloadEvent): void {
     const pending = (state: ArticleSaveState) =>
       state === 'dirty' || state === 'saving' || state === 'error';
-    const article = pending(this.articleSaveState());
-    const research = pending(this.researchSaveState());
-    if (article) {
-      void this.flushArticle();
-    }
-    if (research) {
+    if (pending(this.researchSaveState())) {
       void this.flushResearch();
-    }
-    if (article || research) {
       event.preventDefault();
     }
   }
@@ -454,6 +451,32 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
     this.researchError.set(null);
   }
 
+  /** The assistant changed the route's path; the backend has already saved it. */
+  protected onChatRoute(change: RouteGeometry): void {
+    const routeId = this.researchRouteId;
+    if (routeId) {
+      this.savedRoutes.setLocalGeometry(routeId, change);
+    }
+  }
+
+  /** Undo of an assistant route change: save the earlier path again. */
+  protected onChatRouteUndo(previous: RouteGeometry): void {
+    const routeId = this.researchRouteId;
+    if (!routeId) {
+      return;
+    }
+    this.savedRoutes
+      .patchRoute(routeId, (route) => ({
+        ...route,
+        waypoints: previous.waypoints,
+        geometry: previous.geometry,
+        segments: previous.segments,
+      }))
+      .catch((err: unknown) =>
+        console.error('Could not undo the route change:', err instanceof Error ? err.message : err),
+      );
+  }
+
   protected onResearchChange(items: ResearchItem[]): void {
     this.draftResearch.set(items);
     this.researchSaveState.set('dirty');
@@ -490,7 +513,7 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
         }
       },
       (err: unknown) => {
-        const message = err instanceof Error ? err.message : 'Failed to save research';
+        const message = err instanceof Error ? err.message : 'Recherche nicht gespeichert';
         if (isCurrent()) {
           this.researchSaveState.set('error');
           this.researchError.set(message);
@@ -570,125 +593,6 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
     }
   }
 
-  protected onArticleFocus(): void {
-    this.articleFocused.set(true);
-  }
-
-  protected onArticleInput(event: Event): void {
-    const target = event.target as HTMLTextAreaElement;
-    this.draftArticle.set(target.value);
-    this.articleSaveState.set('dirty');
-    this.autosizeArticle();
-
-    clearTimeout(this.articleTimer);
-    this.articleTimer = setTimeout(() => void this.flushArticle(), ARTICLE_AUTOSAVE_MS);
-
-    clearTimeout(this.articleAnnounceTimer);
-    this.articleAnnounceTimer = setTimeout(() => {
-      const stats = this.articleStats();
-      this.articleAnnouncement.set(
-        `${this.articleCharsLabel()} of ${this.articleTargetLabel} characters` +
-          (stats.state === 'over' ? ', over the target length' : ''),
-      );
-    }, ARTICLE_ANNOUNCE_MS);
-  }
-
-  protected onArticleKeydown(event: KeyboardEvent): void {
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
-      event.preventDefault();
-      void this.flushArticle();
-    }
-  }
-
-  protected onArticleBlur(): void {
-    this.articleFocused.set(false);
-    void this.flushArticle();
-  }
-
-  protected toggleArticlePreview(): void {
-    const preview = !this.articlePreview();
-    this.articlePreview.set(preview);
-    if (preview) {
-      void this.flushArticle();
-    } else {
-      queueMicrotask(() => {
-        this.autosizeArticle();
-        this.articleInput?.nativeElement.focus();
-      });
-    }
-  }
-
-  protected retryArticleSave(): void {
-    void this.flushArticle();
-  }
-
-  /** Saves the current draft to the route it belongs to, if there is anything unsaved. */
-  private flushArticle(): Promise<void> {
-    clearTimeout(this.articleTimer);
-    this.articleTimer = undefined;
-
-    const routeId = this.articleRouteId;
-    const state = this.articleSaveState();
-    if (!routeId || (state !== 'dirty' && state !== 'error')) {
-      return Promise.resolve();
-    }
-
-    const text = this.draftArticle();
-    const seq = ++this.articleSaveSeq;
-    const isCurrent = () => this.articleRouteId === routeId && seq === this.articleSaveSeq;
-
-    this.articleSaveState.set('saving');
-    this.articleError.set(null);
-
-    return this.savedRoutes.saveArticle(routeId, text).then(
-      () => {
-        if (isCurrent() && this.articleSaveState() === 'saving') {
-          this.articleSaveState.set('saved');
-        }
-      },
-      (err: unknown) => {
-        const message = err instanceof Error ? err.message : 'Failed to save article';
-        if (isCurrent()) {
-          this.articleSaveState.set('error');
-          this.articleError.set(message);
-        } else {
-          console.error(`Article for route ${routeId} could not be saved:`, message);
-        }
-      },
-    );
-  }
-
-  private syncArticleFromRoute(route: SavedRoute): void {
-    if (route.id !== this.articleRouteId) {
-      // Switching routes: save the previous draft to its own route first.
-      void this.flushArticle();
-      this.articleSaveSeq++;
-      this.articleRouteId = route.id;
-      this.draftArticle.set(route.article ?? '');
-      this.articleSaveState.set('idle');
-      this.articleError.set(null);
-      this.articleAnnouncement.set('');
-      queueMicrotask(() => this.autosizeArticle());
-      return;
-    }
-
-    const state = this.articleSaveState();
-    if (!this.articleFocused() && (state === 'idle' || state === 'saved')) {
-      this.draftArticle.set(route.article ?? '');
-      queueMicrotask(() => this.autosizeArticle());
-    }
-  }
-
-  /** Fallback for browsers without `field-sizing: content`. */
-  private autosizeArticle(): void {
-    const textarea = this.articleInput?.nativeElement;
-    if (SUPPORTS_FIELD_SIZING || !textarea) {
-      return;
-    }
-    textarea.style.height = 'auto';
-    textarea.style.height = `${textarea.scrollHeight + 2}px`;
-  }
-
   protected formatDistanceKm(distanceKm: number): string {
     if (distanceKm < 10) {
       return `${distanceKm.toFixed(2)} km`;
@@ -703,69 +607,13 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
   protected chartAriaLabel(): string {
     const huts = this.routeMarkers().filter((marker) => marker.kind === 'hut');
     if (huts.length === 0) {
-      return 'Elevation profile';
+      return 'Höhenprofil';
     }
-    return `Elevation profile with ${huts.map((marker) => marker.label).join(', ')}`;
+    return `Höhenprofil mit ${huts.map((marker) => marker.label).join(', ')}`;
   }
 
   protected closePanel(): void {
     this.closed.emit();
-  }
-
-  protected onNameFocus(): void {
-    this.nameFocused.set(true);
-    this.renameError.set(null);
-  }
-
-  protected onDraftNameInput(event: Event): void {
-    const target = event.target as HTMLInputElement;
-    this.draftName.set(target.value);
-  }
-
-  protected onNameKeydown(event: KeyboardEvent): void {
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      this.nameInput?.nativeElement.blur();
-      return;
-    }
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      this.cancelNameEdit();
-      this.nameInput?.nativeElement.blur();
-    }
-  }
-
-  protected cancelNameEdit(): void {
-    this.draftName.set(this.route().name);
-    this.nameFocused.set(false);
-    this.renameError.set(null);
-  }
-
-  protected async commitNameEdit(): Promise<void> {
-    if (this.renaming) {
-      return;
-    }
-
-    this.nameFocused.set(false);
-
-    const name = this.draftName().trim();
-    const current = this.route();
-    if (!name || name === current.name) {
-      this.draftName.set(current.name);
-      this.renameError.set(null);
-      return;
-    }
-
-    this.renaming = true;
-    this.renameError.set(null);
-    try {
-      await this.savedRoutes.patchRoute(current.id, (route) => ({ ...route, name }));
-    } catch (err) {
-      this.renameError.set(err instanceof Error ? err.message : 'Failed to rename route');
-      this.draftName.set(current.name);
-    } finally {
-      this.renaming = false;
-    }
   }
 
   protected onFolderFocus(): void {
@@ -826,11 +674,50 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
         return next;
       });
     } catch (err) {
-      this.folderError.set(err instanceof Error ? err.message : 'Failed to update image folder');
+      this.folderError.set(err instanceof Error ? err.message : 'Bildordner nicht gespeichert');
       this.draftFolder.set(currentFolder);
     } finally {
       this.savingFolder = false;
     }
+  }
+
+  // --- Header --------------------------------------------------------------------------------
+
+  protected onTitleInput(name: string): void {
+    const route = this.route();
+    this.storedName ??= route.name;
+    this.savedRoutes.setLocalName(route.id, name);
+  }
+
+  protected async onTitleCommit(name: string): Promise<void> {
+    const route = this.route();
+    const stored = this.storedName ?? route.name;
+    this.storedName = null;
+    if (name === stored) {
+      this.savedRoutes.setLocalName(route.id, stored);
+      return;
+    }
+    try {
+      await this.savedRoutes.patchRoute(route.id, (current) => ({ ...current, name }));
+    } catch (err) {
+      this.savedRoutes.setLocalName(route.id, stored);
+      this.marksError.set(err instanceof Error ? err.message : 'Name nicht gespeichert');
+    }
+  }
+
+  protected onTitleCancel(): void {
+    if (this.storedName != null) {
+      this.savedRoutes.setLocalName(this.route().id, this.storedName);
+      this.storedName = null;
+    }
+  }
+
+  protected onDoneChange(done: boolean): void {
+    void this.onMarksChange({ ...this.route().marks, text: done });
+  }
+
+  protected retryArticleSave(): void {
+    this.articleEditor?.retry();
   }
 
   protected currentMarks(): RouteMarks {
@@ -858,7 +745,7 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
     try {
       await this.savedRoutes.patchRoute(current.id, (route) => ({ ...route, marks }));
     } catch (err) {
-      this.marksError.set(err instanceof Error ? err.message : 'Failed to update marks');
+      this.marksError.set(err instanceof Error ? err.message : 'Häkchen nicht gespeichert');
     } finally {
       this.savingMarks = false;
     }
@@ -928,7 +815,7 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
       );
       if (!response.ok) {
         const body = (await response.json().catch(() => null)) as { error?: string } | null;
-        throw new Error(body?.error ?? `Failed to save note (${response.status})`);
+        throw new Error(body?.error ?? `Notiz nicht gespeichert (${response.status})`);
       }
       if (this.isLightboxFor(routeId, name)) {
         this.noteSaveState.set('saved');
@@ -937,7 +824,7 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
       this.setImageNote(routeId, name, stored);
       if (this.isLightboxFor(routeId, name)) {
         this.noteSaveState.set('error');
-        this.noteError.set(err instanceof Error ? err.message : 'Failed to save note');
+        this.noteError.set(err instanceof Error ? err.message : 'Notiz nicht gespeichert');
       }
     }
   }
@@ -989,12 +876,12 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
       const response = await fetch(`${API_BASE}/routes/${encodeURIComponent(routeId)}/images`);
       if (!response.ok) {
         const body = (await response.json().catch(() => null)) as { error?: string } | null;
-        throw new Error(body?.error ?? `Failed to load images (${response.status})`);
+        throw new Error(body?.error ?? `Bilder konnten nicht geladen werden (${response.status})`);
       }
 
       const parsed = (await response.json()) as unknown;
       if (!Array.isArray(parsed)) {
-        throw new Error('Invalid images response');
+        throw new Error('Ungültige Antwort beim Laden der Bilder');
       }
 
       const items: RouteImageItem[] = [];
@@ -1023,7 +910,7 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
         return;
       }
       this.images.set([]);
-      this.imagesError.set(err instanceof Error ? err.message : 'Failed to load images');
+      this.imagesError.set(err instanceof Error ? err.message : 'Bilder konnten nicht geladen werden');
     } finally {
       if (generation === this.imagesLoadGeneration) {
         this.imagesLoading.set(false);
@@ -1034,7 +921,6 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
   private async loadProfile(route: SavedRoute, huts: Hut[]): Promise<void> {
     const routeKey = profileRouteKey(route);
     if (routeKey !== this.profileRouteKey) {
-      this.cancelNameEdit();
       this.cancelFolderEdit();
     }
 
@@ -1082,7 +968,7 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
         return;
       }
       this.profileSamples.set([]);
-      this.error.set(err instanceof Error ? err.message : 'Failed to load elevation profile');
+      this.error.set(err instanceof Error ? err.message : 'Höhenprofil konnte nicht geladen werden');
     } finally {
       if (generation === this.loadGeneration) {
         this.loading.set(false);
@@ -1120,6 +1006,8 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
       this.hutDistanceLabels.set([]);
       this.markerPoints.set([]);
       this.markerLabels.set([]);
+      this.dayBoundaries.set([]);
+      this.dayCaptions.set([]);
       return;
     }
 
@@ -1214,6 +1102,16 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
           (hutTick) => Math.abs(hutTick.position - tick.position) > 36,
         ),
       ),
+    );
+
+    const days = this.days();
+    this.dayBoundaries.set(
+      days
+        .filter((day) => day.overnight)
+        .map((day) => ({ x: toX(day.toKm), label: `Night ${day.day}` })),
+    );
+    this.dayCaptions.set(
+      days.map((day) => ({ x: toX((day.fromKm + day.toKm) / 2), label: `Tag ${day.day}` })),
     );
 
     this.markerPoints.set(markerPoints);
@@ -1357,12 +1255,4 @@ function buildTicks(
     });
   }
   return ticks;
-}
-
-/** Lines with any text, at any depth. */
-function countLines(items: readonly ResearchItem[]): number {
-  return items.reduce(
-    (sum, item) => sum + (item.text.trim() ? 1 : 0) + countLines(item.children),
-    0,
-  );
 }

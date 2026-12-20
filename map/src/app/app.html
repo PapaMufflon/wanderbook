@@ -1,1 +1,21 @@
-<app-hut-map />
+<div class="app-layout" [class.app-layout--sidebar-closed]="!navigation.sidebarOpen()">
+  <app-book-sidebar class="app-layout__sidebar" />
+  <main class="app-layout__main">
+    <button
+      type="button"
+      class="app-layout__sidebar-toggle"
+      [attr.aria-expanded]="navigation.sidebarOpen()"
+      [attr.aria-label]="navigation.sidebarOpen() ? 'Inhaltsverzeichnis ausblenden' : 'Inhaltsverzeichnis einblenden'"
+      (click)="navigation.sidebarOpen.set(!navigation.sidebarOpen())"
+    >
+      ☰
+    </button>
+    <!-- Always mounted so the map keeps its view, layers and planner state. -->
+    <app-hut-map [class.app-layout--hidden]="chapterId() !== null" />
+    @if (chapterId(); as id) {
+      <app-chapter-editor [chapterId]="id" />
+    }
+  </main>
+</div>
+<app-toast />
+<app-confirm-dialog />

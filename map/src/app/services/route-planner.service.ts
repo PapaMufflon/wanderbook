@@ -2,32 +2,41 @@ import { Injectable, computed, signal } from '@angular/core';
 import { MapBounds } from '../models/road.model';
 import {
   emptyRouteMarks,
+  RouteGeometry,
   RouteMarks,
   RouteSegment,
   SavedRoute,
   Waypoint,
   WaypointLink,
 } from '../models/route.model';
-import { OverpassRoadsService } from './overpass-roads.service';
-import { TrailGraphService } from './trail-graph.service';
+import {
+  isOvernightHut,
+  overnightHutMessage,
+  toggleOvernightHut,
+} from '../utils/overnight-hut.utils';
+import { RoadsService } from './roads.service';
+import { RoutingService } from './routing.service';
 
 export const ROUTE_MIN_ZOOM = 12;
 const ROUTE_DEBOUNCE_MS = 200;
 
-interface PlannerWaypoint extends Waypoint {
-  /** Cleared while dragging so routing re-snaps to the pointer position. */
-  nodeId?: number;
-}
-
 interface PlannerSnapshot {
-  waypoints: PlannerWaypoint[];
+  waypoints: Waypoint[];
 }
 
+/**
+ * The draft route while planning or editing. Routing happens in the backend (RoutingService),
+ * on the trails and roads in its database, so a route comes out the same as when the route
+ * assistant edits it. Waypoints are placed where clicked and move onto the nearest trail or road
+ * when the routing answer arrives.
+ */
 @Injectable({ providedIn: 'root' })
 export class RoutePlannerService {
   readonly planning = signal(false);
   readonly preparing = signal(false);
-  readonly waypoints = signal<PlannerWaypoint[]>([]);
+  /** A routing request is under way; the draft line may be stale. */
+  readonly routing = signal(false);
+  readonly waypoints = signal<Waypoint[]>([]);
   readonly geometry = signal<[number, number][]>([]);
   readonly segments = signal<RouteSegment[]>([]);
   readonly statusMessage = signal<string | null>(null);
@@ -49,10 +58,13 @@ export class RoutePlannerService {
   private redoStack: PlannerSnapshot[] = [];
   private routeGeneration = 0;
   private routeDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private routeAbort: AbortController | null = null;
+  /** The waypoints the current geometry was routed for; sent back so unchanged hops are kept. */
+  private routedWaypoints: Waypoint[] = [];
 
   constructor(
-    private readonly trailGraph: TrailGraphService,
-    private readonly overpassRoads: OverpassRoadsService,
+    private readonly routingService: RoutingService,
+    private readonly roads: RoadsService,
   ) {}
 
   setNextLinkMode(mode: WaypointLink): void {
@@ -60,23 +72,18 @@ export class RoutePlannerService {
   }
 
   async preparePlanning(bounds: MapBounds, zoom: number): Promise<boolean> {
-    if (!this.trailGraph.ready()) {
-      this.statusMessage.set('Trail graph is still loading — try again in a moment.');
-      return false;
-    }
-
     if (zoom < ROUTE_MIN_ZOOM) {
-      this.statusMessage.set(`Zoom in closer (level ${ROUTE_MIN_ZOOM}+) before starting a route.`);
+      this.statusMessage.set(`Zum Starten einer Route näher heranzoomen (Stufe ${ROUTE_MIN_ZOOM}+).`);
       return false;
     }
 
-    return this.prepareWithRoads(bounds, () => {
-      this.clearEditMetadata();
-      this.nextLinkMode.set('hike');
-      this.planning.set(true);
-      this.clearDraft(false);
-      this.statusMessage.set('Click the map to add waypoints on trails or roads.');
-    });
+    this.showRoads(bounds);
+    this.clearEditMetadata();
+    this.nextLinkMode.set('hike');
+    this.planning.set(true);
+    this.clearDraft(false);
+    this.statusMessage.set('In die Karte klicken, um Wegpunkte auf Wegen oder Strassen zu setzen.');
+    return true;
   }
 
   async preparePlanningAt(
@@ -85,41 +92,37 @@ export class RoutePlannerService {
     bounds: MapBounds,
     zoom: number,
   ): Promise<boolean> {
-    if (!this.trailGraph.ready()) {
-      this.statusMessage.set('Trail graph is still loading — try again in a moment.');
-      return false;
-    }
-
     if (zoom < ROUTE_MIN_ZOOM) {
-      this.statusMessage.set(`Zoom in closer (level ${ROUTE_MIN_ZOOM}+) before starting a route.`);
+      this.statusMessage.set(`Zum Starten einer Route näher heranzoomen (Stufe ${ROUTE_MIN_ZOOM}+).`);
       return false;
     }
 
-    const prepared = await this.prepareWithRoads(bounds, () => undefined);
-    if (!prepared) {
+    this.preparing.set(true);
+    let first: Waypoint;
+    try {
+      const result = await this.routingService.route(
+        [{ id: crypto.randomUUID(), lat, lng }],
+        null,
+      );
+      if (result.unsnapped.length > 0) {
+        this.statusMessage.set('Kein Weg in der Nähe – einen Punkt höchstens 75 m neben einem Weg oder einer Strasse wählen.');
+        return false;
+      }
+      first = result.waypoints[0];
+    } catch (error) {
+      this.statusMessage.set(error instanceof Error ? error.message : 'Routing fehlgeschlagen.');
       return false;
+    } finally {
+      this.preparing.set(false);
     }
 
-    const snap = this.trailGraph.snap(lat, lng);
-    if (!snap) {
-      this.statusMessage.set('No path nearby — pick a point within 75 m of a trail or road.');
-      return false;
-    }
-
+    this.showRoads(bounds);
     this.clearEditMetadata();
     this.nextLinkMode.set('hike');
     this.planning.set(true);
     this.clearDraft(false);
-
-    const waypoint: PlannerWaypoint = {
-      id: crypto.randomUUID(),
-      lat: snap.lat,
-      lng: snap.lng,
-      nodeId: snap.nodeId,
-    };
-
-    this.applyWaypoints([waypoint]);
-    this.statusMessage.set('Waypoint 1 set. Click the map to add more waypoints.');
+    this.applyWaypoints([first]);
+    this.statusMessage.set('Wegpunkt 1 gesetzt. In die Karte klicken, um weitere Wegpunkte zu setzen.');
     return true;
   }
 
@@ -128,58 +131,17 @@ export class RoutePlannerService {
     bounds: MapBounds,
     zoom: number,
   ): Promise<boolean> {
-    if (!this.trailGraph.ready()) {
-      this.statusMessage.set('Trail graph is still loading — try again in a moment.');
-      return false;
-    }
-
     if (zoom < ROUTE_MIN_ZOOM) {
-      this.statusMessage.set(`Zoom in closer (level ${ROUTE_MIN_ZOOM}+) before editing a route.`);
+      this.statusMessage.set(`Zum Bearbeiten einer Route näher heranzoomen (Stufe ${ROUTE_MIN_ZOOM}+).`);
       return false;
     }
 
     if (route.waypoints.length === 0) {
-      this.statusMessage.set('This route has no waypoints to edit.');
+      this.statusMessage.set('Diese Route hat keine Wegpunkte zum Bearbeiten.');
       return false;
     }
 
-    const prepared = await this.prepareWithRoads(bounds, () => undefined);
-    if (!prepared) {
-      return false;
-    }
-
-    const plannerWaypoints: PlannerWaypoint[] = [];
-
-    for (const waypoint of route.waypoints) {
-      const link = waypoint.link === 'transit' ? 'transit' : undefined;
-      const snap = this.trailGraph.snap(waypoint.lat, waypoint.lng);
-
-      if (!snap) {
-        if (link !== 'transit') {
-          this.statusMessage.set(
-            'Could not snap a saved waypoint to the trail graph — try zooming in closer.',
-          );
-          return false;
-        }
-
-        plannerWaypoints.push({
-          id: waypoint.id,
-          lat: waypoint.lat,
-          lng: waypoint.lng,
-          link,
-        });
-        continue;
-      }
-
-      plannerWaypoints.push({
-        id: waypoint.id,
-        lat: snap.lat,
-        lng: snap.lng,
-        nodeId: snap.nodeId,
-        ...(link ? { link } : {}),
-      });
-    }
-
+    this.showRoads(bounds);
     this.editingRouteId.set(route.id);
     this.editingRouteName.set(route.name);
     this.editingRouteCreatedAt.set(route.createdAt);
@@ -188,9 +150,19 @@ export class RoutePlannerService {
     this.nextLinkMode.set('hike');
     this.planning.set(true);
     this.clearDraft(false);
-    this.applyWaypoints(plannerWaypoints);
+
+    // Start from the saved path as it is; only the hops you change get routed again.
+    const waypoints = route.waypoints.map((waypoint) => ({ ...waypoint }));
+    this.waypoints.set(waypoints);
+    this.routedWaypoints = waypoints;
+    this.geometry.set(route.geometry);
+    this.segments.set(
+      route.segments && route.segments.length > 0
+        ? route.segments
+        : [{ geometry: route.geometry, sacScale: 'unknown' }],
+    );
     this.statusMessage.set(
-      'Editing route. Click the map to add waypoints, drag to move, or click a waypoint to delete.',
+      'Route bearbeiten: In die Karte klicken für neue Wegpunkte, ziehen zum Verschieben, Wegpunkt anklicken zum Löschen oder Hütte öffnen, um dort zu übernachten.',
     );
     return true;
   }
@@ -203,12 +175,13 @@ export class RoutePlannerService {
     this.nextLinkMode.set('hike');
     this.clearEditMetadata();
     this.clearDraft(false);
+    this.roads.clear();
     this.statusMessage.set(null);
   }
 
   openFinishDialog(): void {
     if (this.waypoints().length < 2) {
-      this.statusMessage.set('Add at least two waypoints before finishing.');
+      this.statusMessage.set('Vor dem Abschliessen mindestens zwei Wegpunkte setzen.');
       return;
     }
     this.showNameDialog.set(true);
@@ -219,51 +192,31 @@ export class RoutePlannerService {
   }
 
   addWaypointAt(lat: number, lng: number): void {
-    if (!this.planning() || !this.trailGraph.ready() || this.trailGraph.extending()) {
+    if (!this.planning()) {
       return;
     }
 
     const isFirst = this.waypoints().length === 0;
     const link: WaypointLink | undefined = isFirst ? undefined : this.nextLinkMode();
-    const snap = this.trailGraph.snap(lat, lng);
-
-    // First waypoint still needs a graph snap so routing has a start node.
-    // Later hike hops may miss the graph (visible trail not loaded / gap) —
-    // place the raw click and let routing fall back to a counted straight line.
-    if (!snap && isFirst) {
-      this.statusMessage.set('No path nearby — click within 75 m of a trail or road.');
-      return;
-    }
 
     this.pushUndoSnapshot();
 
-    const waypoint: PlannerWaypoint = snap
-      ? {
-          id: crypto.randomUUID(),
-          lat: snap.lat,
-          lng: snap.lng,
-          nodeId: snap.nodeId,
-          ...(link === 'transit' ? { link: 'transit' as const } : {}),
-        }
-      : {
-          id: crypto.randomUUID(),
-          lat,
-          lng,
-          ...(link === 'transit' ? { link: 'transit' as const } : {}),
-        };
+    // Placed where clicked; the routing answer moves it onto the nearest trail or road.
+    const waypoint: Waypoint = {
+      id: crypto.randomUUID(),
+      lat,
+      lng,
+      ...(link === 'transit' ? { link: 'transit' as const } : {}),
+    };
 
     const nextWaypoints = [...this.waypoints(), waypoint];
     this.applyWaypoints(nextWaypoints);
 
-    if (link === 'transit') {
-      this.statusMessage.set(`Waypoint ${nextWaypoints.length} added (public transport).`);
-    } else if (!snap) {
-      this.statusMessage.set(
-        `Waypoint ${nextWaypoints.length} added — no trail nearby, connected with a straight line.`,
-      );
-    } else {
-      this.statusMessage.set(`Waypoint ${nextWaypoints.length} added.`);
-    }
+    this.statusMessage.set(
+      link === 'transit'
+        ? `Wegpunkt ${nextWaypoints.length} gesetzt (ÖV).`
+        : `Wegpunkt ${nextWaypoints.length} gesetzt.`,
+    );
   }
 
   setWaypointLink(id: string, link: WaypointLink): void {
@@ -294,10 +247,61 @@ export class RoutePlannerService {
     });
     this.applyWaypoints(nextWaypoints);
     this.statusMessage.set(
-      nextLink === 'transit'
-        ? 'Hop set to public transport.'
-        : 'Hop set to hiking.',
+      nextLink === 'transit' ? 'Abschnitt mit ÖV.' : 'Abschnitt zu Fuss.',
     );
+  }
+
+  /** Mark or unmark a waypoint as the end of a day (overnight stop). */
+  setWaypointOvernight(id: string, overnight: boolean): void {
+    if (!this.planning()) {
+      return;
+    }
+
+    const current = this.waypoints();
+    const index = current.findIndex((waypoint) => waypoint.id === id);
+    if (index <= 0 || (current[index].overnight === true) === overnight) {
+      return;
+    }
+
+    this.pushUndoSnapshot();
+    const nextWaypoints = current.map((waypoint, waypointIndex) => {
+      if (waypointIndex !== index) {
+        return waypoint;
+      }
+      const { overnight: _removed, ...rest } = waypoint;
+      return overnight ? { ...rest, overnight: true } : rest;
+    });
+    // Same geometry: no re-routing needed, only the waypoint flags change.
+    this.waypoints.set(nextWaypoints);
+    this.updateHistoryFlags();
+    this.statusMessage.set(
+      overnight
+        ? `Tag endet bei Wegpunkt ${index + 1} (Übernachtung).`
+        : `Übernachtung bei Wegpunkt ${index + 1} entfernt.`,
+    );
+  }
+
+  /** True when a waypoint at the hut at (lat, lng) is an overnight stop. */
+  isOvernightHut(lat: number, lng: number): boolean {
+    return isOvernightHut(this.waypoints(), lat, lng);
+  }
+
+  /** Make the hut at (lat, lng) an overnight stop, or stop being one (see toggleOvernightHut). */
+  setOvernightHut(name: string, lat: number, lng: number): void {
+    if (!this.planning()) {
+      return;
+    }
+
+    const change = toggleOvernightHut(this.waypoints(), name, lat, lng);
+    if (change.kind === 'toggled') {
+      // Same geometry: no re-routing needed, only the waypoint flags change.
+      this.pushUndoSnapshot();
+      this.waypoints.set(change.waypoints);
+    } else if (change.kind === 'inserted') {
+      this.pushUndoSnapshot();
+      this.applyWaypoints(change.waypoints);
+    }
+    this.statusMessage.set(overnightHutMessage(change, name));
   }
 
   removeWaypoint(id: string): void {
@@ -323,7 +327,7 @@ export class RoutePlannerService {
     this.applyWaypoints(nextWaypoints);
     this.statusMessage.set(
       nextWaypoints.length === 0
-        ? 'Waypoint removed.'
+        ? 'Wegpunkt entfernt.'
         : `${nextWaypoints.length} waypoint${nextWaypoints.length === 1 ? '' : 's'} remaining.`,
     );
   }
@@ -334,24 +338,13 @@ export class RoutePlannerService {
     }
 
     const current = this.waypoints();
-    const index = current.findIndex((waypoint) => waypoint.id === id);
-    if (index === -1) {
+    if (!current.some((waypoint) => waypoint.id === id)) {
       return;
     }
 
-    const nextWaypoints = current.map((waypoint) => {
-      if (waypoint.id !== id) {
-        return waypoint;
-      }
-
-      return {
-        id: waypoint.id,
-        lat,
-        lng,
-        ...(waypoint.link ? { link: waypoint.link } : {}),
-      };
-    });
-
+    const nextWaypoints = current.map((waypoint) =>
+      waypoint.id === id ? { ...waypoint, lat, lng } : waypoint,
+    );
     this.scheduleDebouncedRouting(nextWaypoints);
   }
 
@@ -361,41 +354,10 @@ export class RoutePlannerService {
     }
 
     this.pushUndoSnapshot();
-
-    const existing = this.waypoints().find((waypoint) => waypoint.id === id);
-    const link = existing?.link;
-    const snap = this.trailGraph.snap(lat, lng);
-    const nextWaypoints = this.waypoints().map((waypoint) => {
-      if (waypoint.id !== id) {
-        return waypoint;
-      }
-
-      if (!snap) {
-        return {
-          id: waypoint.id,
-          lat,
-          lng,
-          ...(link ? { link } : {}),
-        };
-      }
-
-      return {
-        id: waypoint.id,
-        lat: snap.lat,
-        lng: snap.lng,
-        nodeId: snap.nodeId,
-        ...(link ? { link } : {}),
-      };
-    });
-
+    const nextWaypoints = this.waypoints().map((waypoint) =>
+      waypoint.id === id ? { ...waypoint, lat, lng } : waypoint,
+    );
     this.waypoints.set(nextWaypoints);
-
-    if (!snap && link !== 'transit') {
-      this.statusMessage.set(
-        'No trail nearby at drop point — connected with a straight line.',
-      );
-    }
-
     this.scheduleDebouncedRouting(nextWaypoints);
   }
 
@@ -425,14 +387,14 @@ export class RoutePlannerService {
 
   buildSavedRoute(name: string): SavedRoute | null {
     const trimmed = name.trim();
-    if (!trimmed || this.waypoints().length < 2) {
+    if (!trimmed || this.waypoints().length < 2 || !this.routeIsCurrent()) {
       return null;
     }
 
     const geometry = this.geometry();
     if (geometry.length < 2) {
       this.statusMessage.set(
-        'Route geometry is incomplete. Add more waypoints on connected trails or roads.',
+        'Die Route ist unvollständig. Weitere Wegpunkte auf verbundenen Wegen oder Strassen setzen.',
       );
       return null;
     }
@@ -455,14 +417,14 @@ export class RoutePlannerService {
     const marks = this.editingRouteMarks() ?? emptyRouteMarks();
     const imageFolder = this.editingRouteImageFolder();
 
-    if (!id || !name || !createdAt || this.waypoints().length < 2) {
+    if (!id || !name || !createdAt || this.waypoints().length < 2 || !this.routeIsCurrent()) {
       return null;
     }
 
     const geometry = this.geometry();
     if (geometry.length < 2) {
       this.statusMessage.set(
-        'Route geometry is incomplete. Add more waypoints on connected trails or roads.',
+        'Die Route ist unvollständig. Weitere Wegpunkte auf verbundenen Wegen oder Strassen setzen.',
       );
       return null;
     }
@@ -492,39 +454,28 @@ export class RoutePlannerService {
     this.nextLinkMode.set('hike');
     this.clearEditMetadata();
     this.clearDraft(false);
+    this.roads.clear();
     this.statusMessage.set(null);
   }
 
-  private async prepareWithRoads(
-    bounds: MapBounds,
-    onSuccess: () => void,
-  ): Promise<boolean> {
-    this.preparing.set(true);
-    this.statusMessage.set('Downloading local roads…');
-
-    try {
-      const roadFeatures = await this.overpassRoads.fetchForBounds(bounds);
-      await this.trailGraph.extend(
-        roadFeatures.map((feature) => ({
-          geometry: feature.geometry,
-          sacScale: 'road' as const,
-        })),
-      );
-      onSuccess();
-      return true;
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : 'Failed to download local roads for routing.';
-      this.statusMessage.set(message);
+  /** False (with a status message) while the line does not match the waypoints yet. */
+  private routeIsCurrent(): boolean {
+    if (this.routing() || this.routeDebounceTimer) {
+      this.statusMessage.set('Route wird noch berechnet – gleich nochmals versuchen.');
       return false;
-    } finally {
-      this.preparing.set(false);
     }
+    return true;
+  }
+
+  /** Loads the roads around the view for display; routing does not wait for them. */
+  private showRoads(bounds: MapBounds): void {
+    this.roads.fetchForBounds(bounds).catch(() => undefined);
   }
 
   private clearDraft(updateHistory: boolean): void {
     this.cancelPendingRouting();
     this.waypoints.set([]);
+    this.routedWaypoints = [];
     this.geometry.set([]);
     this.segments.set([]);
     this.undoStack = [];
@@ -551,62 +502,113 @@ export class RoutePlannerService {
     this.updateHistoryFlags();
   }
 
-  private applyWaypoints(waypoints: PlannerWaypoint[], updateHistory = true): void {
+  private applyWaypoints(waypoints: Waypoint[], updateHistory = true): void {
     this.cancelPendingRouting();
     this.waypoints.set(waypoints);
-    this.computeRoute(waypoints);
+    void this.computeRoute(waypoints);
 
     if (updateHistory) {
       this.updateHistoryFlags();
     }
   }
 
-  private scheduleDebouncedRouting(waypoints: PlannerWaypoint[]): void {
-    this.routeGeneration += 1;
+  private scheduleDebouncedRouting(waypoints: Waypoint[]): void {
+    this.cancelPendingRouting();
     const generation = this.routeGeneration;
-
-    if (this.routeDebounceTimer) {
-      clearTimeout(this.routeDebounceTimer);
-    }
 
     this.routeDebounceTimer = setTimeout(() => {
       this.routeDebounceTimer = null;
-      if (generation !== this.routeGeneration) {
-        return;
+      if (generation === this.routeGeneration) {
+        void this.computeRoute(waypoints);
       }
-      this.computeRoute(waypoints);
     }, ROUTE_DEBOUNCE_MS);
   }
 
+  /** Drops a scheduled or running routing request; its answer is ignored. */
   private cancelPendingRouting(): void {
     this.routeGeneration += 1;
     if (this.routeDebounceTimer) {
       clearTimeout(this.routeDebounceTimer);
       this.routeDebounceTimer = null;
     }
+    this.routeAbort?.abort();
+    this.routeAbort = null;
+    this.routing.set(false);
   }
 
-  private computeRoute(waypoints: PlannerWaypoint[]): void {
+  private async computeRoute(waypoints: Waypoint[]): Promise<void> {
     if (waypoints.length === 0) {
+      this.routedWaypoints = [];
       this.geometry.set([]);
       this.segments.set([]);
       return;
     }
 
-    if (waypoints.length === 1) {
-      const point: [number, number] = [waypoints[0].lat, waypoints[0].lng];
-      this.geometry.set([point]);
-      this.segments.set([{ geometry: [point], sacScale: 'unknown' }]);
-      return;
-    }
+    this.routeAbort?.abort();
+    const abort = new AbortController();
+    this.routeAbort = abort;
+    const generation = this.routeGeneration;
+    const previous: RouteGeometry | null =
+      this.routedWaypoints.length > 1
+        ? { waypoints: this.routedWaypoints, geometry: this.geometry(), segments: this.segments() }
+        : null;
 
-    const result = this.trailGraph.routeThroughWaypoints(waypoints);
-    this.geometry.set(result.geometry);
-    this.segments.set(result.segments);
-    if (result.usedDirectConnect) {
-      this.statusMessage.set(
-        'Some sections had no trail/road link — connected waypoints directly.',
+    this.routing.set(true);
+    try {
+      const result = await this.routingService.route(
+        waypoints.map(serializeWaypoint),
+        previous,
+        abort.signal,
       );
+      if (generation !== this.routeGeneration || abort.signal.aborted) {
+        return;
+      }
+
+      if (waypoints.length === 1 && result.unsnapped.length > 0) {
+        // A route has to start on a trail or road.
+        this.waypoints.set([]);
+        this.routedWaypoints = [];
+        this.geometry.set([]);
+        this.segments.set([]);
+        this.statusMessage.set('Kein Weg in der Nähe – höchstens 75 m neben einem Weg oder einer Strasse klicken.');
+        return;
+      }
+
+      // Move each waypoint onto the point it was routed from, unless it moved again meanwhile.
+      const sent = new Map(waypoints.map((waypoint) => [waypoint.id, waypoint]));
+      const routed = new Map(result.waypoints.map((waypoint) => [waypoint.id, waypoint]));
+      this.waypoints.update((current) =>
+        current.map((waypoint) => {
+          const asSent = sent.get(waypoint.id);
+          const snapped = routed.get(waypoint.id);
+          if (!asSent || !snapped || asSent.lat !== waypoint.lat || asSent.lng !== waypoint.lng) {
+            return waypoint;
+          }
+          return { ...waypoint, lat: snapped.lat, lng: snapped.lng };
+        }),
+      );
+      this.routedWaypoints = result.waypoints;
+      this.geometry.set(result.geometry);
+      this.segments.set(result.segments);
+      if (result.unsnapped.length > 0) {
+        const which = result.unsnapped.join(', ');
+        this.statusMessage.set(
+          `${result.unsnapped.length > 1 ? `Waypoints ${which} are` : `Waypoint ${which} is`} more than 75 m from any trail or road — connected directly.`,
+        );
+      } else if (result.straightHops.length > 0) {
+        this.statusMessage.set(
+          'Einige Abschnitte hatten keine Weg- oder Strassenverbindung – Wegpunkte direkt verbunden.',
+        );
+      }
+    } catch (error) {
+      if (!abort.signal.aborted) {
+        this.statusMessage.set(error instanceof Error ? error.message : 'Routing fehlgeschlagen.');
+      }
+    } finally {
+      if (this.routeAbort === abort) {
+        this.routeAbort = null;
+        this.routing.set(false);
+      }
     }
   }
 
@@ -615,12 +617,12 @@ export class RoutePlannerService {
     this.canRedo.set(this.redoStack.length > 0);
   }
 
-  private cloneWaypoints(waypoints: PlannerWaypoint[]): PlannerWaypoint[] {
+  private cloneWaypoints(waypoints: Waypoint[]): Waypoint[] {
     return waypoints.map((waypoint) => ({ ...waypoint }));
   }
 }
 
-function serializeWaypoint(waypoint: PlannerWaypoint): Waypoint {
+function serializeWaypoint(waypoint: Waypoint): Waypoint {
   const serialized: Waypoint = {
     id: waypoint.id,
     lat: waypoint.lat,
@@ -628,6 +630,9 @@ function serializeWaypoint(waypoint: PlannerWaypoint): Waypoint {
   };
   if (waypoint.link === 'transit') {
     serialized.link = 'transit';
+  }
+  if (waypoint.overnight) {
+    serialized.overnight = true;
   }
   return serialized;
 }

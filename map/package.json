@@ -9,7 +9,9 @@
     "test": "ng test",
     "fetch-huts": "node scripts/fetch-huts.mjs",
     "fetch-trails": "node scripts/fetch-trails.mjs",
-    "fetch-data": "npm run fetch-huts && npm run fetch-trails"
+    "fetch-trailheads": "node scripts/fetch-trailheads.mjs",
+    "fetch-roads": "node scripts/fetch-trails.mjs --roads",
+    "fetch-data": "npm run fetch-huts && npm run fetch-trails && npm run fetch-roads && npm run fetch-trailheads"
   },
   "prettier": {
     "printWidth": 100,

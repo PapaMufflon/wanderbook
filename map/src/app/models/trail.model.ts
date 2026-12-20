@@ -10,7 +10,10 @@ export interface Trail {
 export interface TrailGeoJsonProperties {
   name: string;
   osmId: string;
+  /** Missing on unrated ways (fetched without `sac_scale` so the network connects). */
   sacScale?: SacScale;
+  /** OSM highway tag: path, footway, track, steps, bridleway, … */
+  highway?: string;
 }
 
 export interface TrailGeoJsonFeature {

@@ -1,22 +1,42 @@
 <div class="research-chat">
   <div class="research-chat__head">
-    <span class="research-chat__title">Research assistant</span>
+    <span class="research-chat__title">Routenassistent</span>
     @if (entries().length > 0) {
-      <button type="button" class="research-chat__link" (click)="clear()">Clear</button>
+      <button type="button" class="research-chat__link" (click)="clear()">Leeren</button>
     }
   </div>
 
   <div #log class="research-chat__log" aria-live="polite">
     @if (entries().length === 0) {
       <p class="research-chat__empty">
-        Ask Claude to look things up for this route (huts, transport, conditions) or to tidy the
-        notes. It edits the outline directly; Ctrl+Z in the outline undoes an edit.
+        Bitte Claude, für diese Tour etwas nachzuschlagen (Hütten, ÖV, Verhältnisse), die Notizen
+        aufzuräumen oder die Route selbst zu ändern, z. B. «vom Gipfel mit der Zahnradbahn zum
+        Zugspitzplatt». Claude ändert Gliederung und Route direkt; Ctrl+Z in der Gliederung macht
+        eine Notizänderung rückgängig, «Rückgängig» unter einer Routenänderung stellt die Route
+        wieder her.
       </p>
     }
-    @for (entry of entries(); track $index) {
-      <!-- Kept on one line: the text is pre-wrap, so template whitespace would show. -->
-      <!-- prettier-ignore -->
-      <div class="research-chat__message" [class.research-chat__message--user]="entry.role === 'user'" [class.research-chat__message--error]="entry.error">@for (segment of segments(entry.text); track $index) {@if (segment.isLink) {<a [href]="segment.text" target="_blank" rel="noopener noreferrer">{{ segment.text }}</a>} @else {<span>{{ segment.text }}</span>}}</div>
+    @for (entry of entries(); track $index; let i = $index) {
+      @if (entry.routeBefore) {
+        <div class="research-chat__note">
+          <span>{{ entry.undone ? 'Routenänderung rückgängig gemacht.' : entry.text }}</span>
+          @if (!entry.undone) {
+            <button
+              type="button"
+              class="research-chat__link"
+              [disabled]="busy()"
+              title="Route wiederherstellen wie vor dieser Änderung"
+              (click)="undoRoute(i)"
+            >
+              Rückgängig
+            </button>
+          }
+        </div>
+      } @else {
+        <!-- Kept on one line: the text is pre-wrap, so template whitespace would show. -->
+        <!-- prettier-ignore -->
+        <div class="research-chat__message" [class.research-chat__message--user]="entry.role === 'user'" [class.research-chat__message--error]="entry.error">@for (segment of segments(entry.text); track $index) {@if (segment.isLink) {<a [href]="segment.text" target="_blank" rel="noopener noreferrer">{{ segment.text }}</a>} @else {<span>{{ segment.text }}</span>}}</div>
+      }
     }
     @if (status(); as text) {
       <p class="research-chat__status">{{ text }}</p>
@@ -28,15 +48,15 @@
       #inputBox
       class="research-chat__input"
       rows="2"
-      placeholder="Ask about this route… (Enter sends, Shift+Enter new line)"
-      aria-label="Message to the research assistant"
+      placeholder="Frage zu dieser Tour … (Enter sendet, Shift+Enter neue Zeile)"
+      aria-label="Nachricht an den Routenassistenten"
       [value]="draft()"
       [disabled]="!routeId()"
       (input)="onInput($event)"
       (keydown)="onKeydown($event)"
     ></textarea>
     @if (busy()) {
-      <button type="button" class="research-chat__button" (click)="stop()">Stop</button>
+      <button type="button" class="research-chat__button" (click)="stop()">Stopp</button>
     } @else {
       <button
         type="button"
@@ -44,7 +64,7 @@
         [disabled]="!draft().trim() || !routeId()"
         (click)="send()"
       >
-        Send
+        Senden
       </button>
     }
   </div>

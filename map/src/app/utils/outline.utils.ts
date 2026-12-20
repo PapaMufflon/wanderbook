@@ -371,6 +371,14 @@ export function outlineText(root: Outline): string {
   return lines.join('\n');
 }
 
+/** Lines with any text, at any depth. */
+export function countLines(items: Outline): number {
+  return items.reduce(
+    (sum, item) => sum + (item.text.trim() ? 1 : 0) + countLines(item.children),
+    0,
+  );
+}
+
 /** Total characters over all lines, for the limit check before saving. */
 export function outlineChars(root: Outline): number {
   return all(root).reduce((sum, item) => sum + item.text.length, 0);

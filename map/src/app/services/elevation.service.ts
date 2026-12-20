@@ -66,12 +66,12 @@ export class ElevationService {
       body: JSON.stringify({ points }),
     });
     if (!response.ok) {
-      throw new Error(`Failed to load elevation (${response.status})`);
+      throw new Error(`Höhendaten konnten nicht geladen werden (${response.status})`);
     }
 
     const payload = (await response.json()) as { elevations?: (number | null)[] };
     if (!Array.isArray(payload.elevations)) {
-      throw new Error('Invalid elevation response');
+      throw new Error('Ungültige Antwort beim Laden der Höhendaten');
     }
 
     return payload.elevations.map((value) =>

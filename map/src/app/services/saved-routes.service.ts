@@ -2,20 +2,16 @@ import { Injectable, signal } from '@angular/core';
 import { API_BASE } from '../api-base';
 import {
   ARTICLE_MAX_CHARS,
-  compareRoutesByMarks,
   isWaypointLink,
   normalizeRouteMarks,
   ResearchItem,
+  RouteGeometry,
   SavedRoute,
   isRouteMarks,
 } from '../models/route.model';
 import { normalizeResearch } from '../utils/outline.utils';
 
 const STORAGE_KEY = 'wanderbook.map.routes';
-
-function sortRoutes(routes: SavedRoute[]): SavedRoute[] {
-  return [...routes].sort(compareRoutesByMarks);
-}
 
 @Injectable({ providedIn: 'root' })
 export class SavedRoutesService {
@@ -42,7 +38,7 @@ export class SavedRoutesService {
       body: JSON.stringify(route),
     });
     if (!response.ok) {
-      throw new Error(`Failed to save route (${response.status})`);
+      throw new Error(`Route nicht gespeichert (${response.status})`);
     }
 
     this.routes.update((routes) => [...routes, route]);
@@ -55,7 +51,7 @@ export class SavedRoutesService {
       body: JSON.stringify(route),
     });
     if (!response.ok) {
-      throw new Error(`Failed to update route (${response.status})`);
+      throw new Error(`Route nicht gespeichert (${response.status})`);
     }
 
     this.routes.update((routes) =>
@@ -72,7 +68,7 @@ export class SavedRoutesService {
     const run = async (): Promise<SavedRoute> => {
       const current = this.routes().find((route) => route.id === id);
       if (!current) {
-        throw new Error('Route not found');
+        throw new Error('Tour nicht gefunden');
       }
       const next = patch(current);
       await this.updateRoute(next);
@@ -94,7 +90,7 @@ export class SavedRoutesService {
       });
       if (!response.ok) {
         const body = (await response.json().catch(() => null)) as { error?: string } | null;
-        throw new Error(body?.error ?? `Failed to save article (${response.status})`);
+        throw new Error(body?.error ?? `Nicht gespeichert (${response.status})`);
       }
 
       const trimmed = article.trim() ? article : undefined;
@@ -125,7 +121,7 @@ export class SavedRoutesService {
       });
       if (!response.ok) {
         const body = (await response.json().catch(() => null)) as { error?: string } | null;
-        throw new Error(body?.error ?? `Failed to save research (${response.status})`);
+        throw new Error(body?.error ?? `Recherche nicht gespeichert (${response.status})`);
       }
 
       this.setLocalResearch(id, research);
@@ -153,10 +149,50 @@ export class SavedRoutesService {
     );
   }
 
+  /** Shows a name while it is being typed, before it is saved. */
+  setLocalName(id: string, name: string): void {
+    this.routes.update((routes) =>
+      routes.map((route) => (route.id === id && route.name !== name ? { ...route, name } : route)),
+    );
+  }
+
+  /** Takes a route path the backend already saved (a route assistant edit) into the local copy. */
+  setLocalGeometry(id: string, change: RouteGeometry): void {
+    this.routes.update((routes) =>
+      routes.map((route) =>
+        route.id === id
+          ? { ...route, waypoints: change.waypoints, geometry: change.geometry, segments: change.segments }
+          : route,
+      ),
+    );
+  }
+
   private enqueue<T>(run: () => Promise<T>): Promise<T> {
     const result = this.patchQueue.then(run, run);
     this.patchQueue = result.catch(() => undefined);
     return result;
+  }
+
+  /**
+   * Sets the book order of the tours: shown right away, saved after; on failure the old order
+   * comes back and the promise rejects.
+   */
+  setOrder(ids: string[]): Promise<void> {
+    const previous = this.routes();
+    const byId = new Map(previous.map((route) => [route.id, route]));
+    this.routes.set(ids.map((id) => byId.get(id)).filter((route): route is SavedRoute => !!route));
+    return this.enqueue(async () => {
+      const response = await fetch(`${API_BASE}/routes/order`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids }),
+      });
+      if (!response.ok) {
+        this.routes.set(previous);
+        const body = (await response.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(body?.error ?? `Reihenfolge nicht gespeichert (${response.status})`);
+      }
+    });
   }
 
   async deleteRoute(id: string): Promise<void> {
@@ -164,7 +200,7 @@ export class SavedRoutesService {
       method: 'DELETE',
     });
     if (!response.ok && response.status !== 404) {
-      throw new Error(`Failed to delete route (${response.status})`);
+      throw new Error(`Tour konnte nicht gelöscht werden (${response.status})`);
     }
 
     this.routes.update((routes) => routes.filter((route) => route.id !== id));
@@ -184,12 +220,12 @@ export class SavedRoutesService {
     try {
       const response = await fetch(`${API_BASE}/routes`);
       if (!response.ok) {
-        throw new Error(`Failed to load routes (${response.status})`);
+        throw new Error(`Touren konnten nicht geladen werden (${response.status})`);
       }
 
       const parsed = (await response.json()) as unknown;
       if (!Array.isArray(parsed)) {
-        throw new Error('Invalid routes response');
+        throw new Error('Ungültige Antwort beim Laden der Touren');
       }
 
       let routes = parsed.filter(this.isValidRoute);
@@ -198,10 +234,11 @@ export class SavedRoutesService {
         routes = await this.migrateFromLocalStorage();
       }
 
-      this.routes.set(sortRoutes(routes));
+      // The backend sends the tours in book order.
+      this.routes.set(routes);
     } catch (err) {
       this.routes.set([]);
-      this.error.set(err instanceof Error ? err.message : 'Failed to load routes');
+      this.error.set(err instanceof Error ? err.message : 'Touren konnten nicht geladen werden');
     } finally {
       this.loading.set(false);
     }
@@ -300,6 +337,15 @@ export class SavedRoutesService {
         delete route.research;
       } else {
         route.research = research;
+      }
+    }
+
+    if (route.aiGenerated !== undefined) {
+      if (typeof route.aiGenerated !== 'boolean') {
+        return false;
+      }
+      if (!route.aiGenerated) {
+        delete route.aiGenerated;
       }
     }
 

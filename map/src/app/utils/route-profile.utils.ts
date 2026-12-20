@@ -417,6 +417,114 @@ export function buildRouteMarkers(
   return [...waypointMarkers, ...hutMarkers].sort((a, b) => a.distanceKm - b.distanceKm);
 }
 
+/** One walking day of a multi-day hike, split at overnight waypoints. */
+export interface RouteDay {
+  /** 1-based day number. */
+  day: number;
+  /** Counted (non-transit) distance where the day starts / ends. */
+  fromKm: number;
+  toKm: number;
+  km: number;
+  /** Undefined while elevations are not loaded. */
+  ascentM?: number;
+  descentM?: number;
+  /** Walking time by the DAV/SAC rule; undefined without elevations. */
+  hours?: number;
+  /** 1-based number of the waypoint the day ends at (the overnight stop or the last waypoint). */
+  endWaypoint: number;
+  /** True when the day ends at an overnight stop (every day but the last). */
+  overnight: boolean;
+}
+
+/** Overnight waypoints that split the route: never the first or the last one. */
+export function overnightWaypointIndexes(waypoints: readonly Waypoint[]): number[] {
+  const indexes: number[] = [];
+  waypoints.forEach((waypoint, index) => {
+    if (waypoint.overnight && index > 0 && index < waypoints.length - 1) {
+      indexes.push(index);
+    }
+  });
+  return indexes;
+}
+
+/**
+ * Split the route into days at its overnight waypoints. Returns an empty list
+ * for a one-day route (no overnight stop). `samples` are the counted-route
+ * profile samples; with elevations, each day also gets ascent, descent and time.
+ */
+export function splitRouteIntoDays(route: SavedRoute, samples: ProfileSample[]): RouteDay[] {
+  const nights = overnightWaypointIndexes(route.waypoints);
+  if (nights.length === 0) {
+    return [];
+  }
+
+  const parts = countedRouteSegments(route).map((segment) => segment.geometry);
+  const totalKm = countedRouteLengthKm(route);
+  const boundaries: { km: number; waypointIndex: number }[] = [];
+  let previousKm = 0;
+  for (const index of nights) {
+    const waypoint = route.waypoints[index];
+    const km = Math.min(totalKm, distanceAlongParts(parts, waypoint.lat, waypoint.lng, previousKm));
+    boundaries.push({ km, waypointIndex: index });
+    previousKm = km;
+  }
+  boundaries.push({ km: totalKm, waypointIndex: route.waypoints.length - 1 });
+
+  const hasElevation =
+    samples.length >= 2 && samples.some((sample) => sample.elevation != null);
+  const days: RouteDay[] = [];
+  let fromKm = 0;
+  boundaries.forEach((boundary, i) => {
+    const toKm = Math.max(fromKm, boundary.km);
+    const km = toKm - fromKm;
+    const day: RouteDay = {
+      day: i + 1,
+      fromKm,
+      toKm,
+      km,
+      endWaypoint: boundary.waypointIndex + 1,
+      overnight: i < boundaries.length - 1,
+    };
+    if (hasElevation) {
+      const change = routeElevationChange(samplesBetween(samples, fromKm, toKm));
+      day.ascentM = change.ascentM;
+      day.descentM = change.descentM;
+      day.hours = walkingHours(km, change.ascentM, change.descentM);
+    }
+    days.push(day);
+    fromKm = toKm;
+  });
+  return days;
+}
+
+/** DAV/SAC rule, as in map-backend walkingHours: 4 km/h, 300 m/h up, 500 m/h down. */
+export function walkingHours(km: number, ascentM: number, descentM: number): number {
+  const horizontal = km / 4;
+  const vertical = ascentM / 300 + descentM / 500;
+  return Math.max(horizontal, vertical) + Math.min(horizontal, vertical) / 2;
+}
+
+/** "4:35", rounded to 5 minutes. */
+export function formatWalkingHours(hours: number): string {
+  const minutes = Math.round((hours * 60) / 5) * 5;
+  return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`;
+}
+
+/** Samples inside [fromKm, toKm], with interpolated end points. */
+function samplesBetween(samples: ProfileSample[], fromKm: number, toKm: number): ProfileSample[] {
+  const edge = (distanceKm: number): ProfileSample => ({
+    lat: 0,
+    lng: 0,
+    distanceKm,
+    elevation: interpolateElevationAtDistance(samples, distanceKm),
+  });
+  return [
+    edge(fromKm),
+    ...samples.filter((sample) => sample.distanceKm > fromKm && sample.distanceKm < toKm),
+    edge(toKm),
+  ];
+}
+
 export function interpolateElevationAtDistance(
   samples: ProfileSample[],
   distanceKm: number,
@@ -469,7 +577,7 @@ function waypointToMarker(
 ): RouteMarkerOnProfile {
   return {
     id: waypoint.id,
-    label: `Waypoint ${index}`,
+    label: `Wegpunkt ${index}`,
     distanceKm: distanceAlongParts(parts, waypoint.lat, waypoint.lng, minDistanceKm),
     kind: 'waypoint',
   };

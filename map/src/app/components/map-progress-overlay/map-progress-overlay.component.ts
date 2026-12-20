@@ -6,7 +6,7 @@ import { Component, computed, input } from '@angular/core';
   styleUrl: './map-progress-overlay.component.scss',
 })
 export class MapProgressOverlayComponent {
-  readonly message = input('Loading…');
+  readonly message = input('Lädt …');
   readonly progress = input<number | null>(null);
 
   protected readonly progressPercent = computed(() => {

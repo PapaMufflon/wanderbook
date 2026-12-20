@@ -1,5 +1,5 @@
-<div class="route-marks" role="group" aria-label="Route marks">
-  @for (key of keys; track key) {
+<div class="route-marks" role="group" aria-label="Häkchen der Tour">
+  @for (key of keys(); track key) {
     <label class="route-marks__item" [attr.title]="label(key)">
       <span class="route-marks__icon" aria-hidden="true">
         @switch (key) {

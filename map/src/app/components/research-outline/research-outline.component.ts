@@ -39,7 +39,7 @@ const DRAG_TYPE = 'application/x-wanderbook-research-line';
 
 /** Key hints, shown as the section label's tooltip. */
 export const RESEARCH_KEY_HINTS =
-  'Enter new line · Tab/Shift+Tab indent · Ctrl+. fold · Alt+Shift+↑↓ move · Ctrl+Z undo · Esc done';
+  'Enter neue Zeile · Tab/Shift+Tab einrücken · Ctrl+. falten · Alt+Shift+↑↓ verschieben · Ctrl+Z rückgängig · Esc fertig';
 
 /**
  * Research notes as an outline: nested lines that fold, URLs clickable, one line at a time

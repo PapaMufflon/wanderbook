@@ -1,0 +1,74 @@
+.research-progress {
+  margin: 0.6rem 0 0;
+  font-size: 0.75rem;
+  color: #5c6f7d;
+}
+
+.research-progress__head {
+  display: flex;
+  justify-content: space-between;
+  font-weight: 600;
+  color: #2f4250;
+}
+
+.research-progress__count {
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.research-progress__bar {
+  height: 5px;
+  margin: 0.3rem 0 0.35rem;
+  border-radius: 3px;
+  background: #e3e9ed;
+  overflow: hidden;
+}
+
+.research-progress__fill {
+  display: block;
+  height: 100%;
+  min-width: 2px;
+  background: #3d9fd9;
+  transition: width 0.4s ease;
+}
+
+.research-progress__line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  margin: 0.15rem 0 0;
+}
+
+.research-progress__line--muted {
+  color: #7a8b97;
+}
+
+.research-progress__line--off {
+  color: #a12828;
+}
+
+.research-progress__hut {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #1f6fa3;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.research-progress__spinner {
+  width: 10px;
+  height: 10px;
+  border: 2px solid #cfd8de;
+  border-top-color: #3d9fd9;
+  border-radius: 50%;
+  animation: research-progress-spin 0.8s linear infinite;
+}
+
+@keyframes research-progress-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

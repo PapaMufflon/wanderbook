@@ -1,0 +1,112 @@
+:host {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-height: 0;
+}
+
+.article-editor__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.article-editor__label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #3d5160;
+}
+
+.article-editor__toggle {
+  flex: none;
+  padding: 0.15rem 0.6rem;
+  border: 1px solid #c5d0d8;
+  border-radius: 0.3rem;
+  background: #fff;
+  font: inherit;
+  font-size: 0.75rem;
+  color: #1a2b36;
+  cursor: pointer;
+}
+
+.article-editor__toggle:hover {
+  background: #f1f5f8;
+}
+
+.article-editor__toggle[aria-pressed='true'] {
+  border-color: #93c5fd;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.article-editor__toggle:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgb(37 99 235 / 35%);
+}
+
+.article-editor__input,
+app-markdown-preview {
+  flex: 1 0 auto;
+  min-height: var(--article-min-height, calc(12 * 1.65em + 1.8rem));
+}
+
+.article-editor__input {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0.9rem 1rem;
+  border: 1px solid #c5d0d8;
+  border-radius: 0.35rem;
+  background: #fff;
+  font-family: Charter, 'Bitstream Charter', 'Iowan Old Style', Georgia, Cambria, serif;
+  font-size: 1.0625rem;
+  line-height: 1.65;
+  color: #1a2b36;
+  overflow-wrap: break-word;
+  resize: vertical;
+  field-sizing: content;
+  outline: none;
+}
+
+.article-editor__input[hidden] {
+  display: none;
+}
+
+.article-editor__input:focus {
+  border-color: #93c5fd;
+  box-shadow: 0 0 0 2px rgb(37 99 235 / 18%);
+}
+
+.article-editor__input::placeholder {
+  color: #8a9aa6;
+  font-style: italic;
+}
+
+.article-editor__footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.35rem;
+  margin: 0;
+  font-size: 0.75rem;
+  color: #5c6f7d;
+  font-variant-numeric: tabular-nums;
+}
+
+.article-editor__hint {
+  margin-left: auto;
+  color: #8a9aa6;
+}
+
+.article-editor__sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}

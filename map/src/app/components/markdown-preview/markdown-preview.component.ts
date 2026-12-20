@@ -25,8 +25,8 @@ import { renderMarkdown } from '../../utils/markdown.utils';
 })
 export class MarkdownPreviewComponent {
   readonly text = input.required<string>();
-  readonly label = input('Article preview');
-  readonly emptyLabel = input('Nothing to preview yet.');
+  readonly label = input('Vorschau');
+  readonly emptyLabel = input('Noch nichts zu sehen.');
 
   protected readonly html = computed(() => renderMarkdown(this.text()));
 }

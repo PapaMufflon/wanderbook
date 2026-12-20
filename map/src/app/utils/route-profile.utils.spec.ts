@@ -11,7 +11,9 @@ import {
   routeElevationStats,
   sampleCountedRoute,
   sampleRouteGeometry,
+  splitRouteIntoDays,
   totalRouteLengthKm,
+  walkingHours,
 } from './route-profile.utils';
 
 describe('route-profile.utils', () => {
@@ -233,5 +235,74 @@ describe('route-profile.utils', () => {
 
   it('returns null when no elevations are known', () => {
     expect(routeElevationStats([{ lat: 47, lng: 12, distanceKm: 0 }])).toBeNull();
+  });
+
+  describe('splitRouteIntoDays', () => {
+    const line: [number, number][] = [
+      [47.0, 12.0],
+      [47.01, 12.0],
+      [47.02, 12.0],
+      [47.03, 12.0],
+    ];
+    const tour = (overnight: boolean[]): SavedRoute => ({
+      id: 'r',
+      name: 'Tour',
+      createdAt: '',
+      marks: { hike: false, photo: false, text: false },
+      geometry: line,
+      waypoints: line.map(([lat, lng], i) => ({
+        id: `w${i}`,
+        lat,
+        lng,
+        ...(overnight[i] ? { overnight: true } : {}),
+      })),
+    });
+
+    it('returns no days for a route without overnight stops', () => {
+      expect(splitRouteIntoDays(tour([false, false, false, false]), [])).toEqual([]);
+    });
+
+    it('ignores overnight marks on the first and last waypoint', () => {
+      expect(splitRouteIntoDays(tour([true, false, false, true]), [])).toEqual([]);
+    });
+
+    it('splits at overnight waypoints with distance per day', () => {
+      const route = tour([false, true, false, false]);
+      const days = splitRouteIntoDays(route, []);
+      const total = countedRouteLengthKm(route);
+      expect(days.map((day) => [day.day, day.endWaypoint, day.overnight])).toEqual([
+        [1, 2, true],
+        [2, 4, false],
+      ]);
+      expect(days[0].km).toBeCloseTo(total / 3, 2);
+      expect(days[0].km + days[1].km).toBeCloseTo(total, 6);
+      expect(days[0].ascentM).toBeUndefined();
+      expect(days[0].hours).toBeUndefined();
+    });
+
+    it('adds ascent, descent and walking time per day from elevations', () => {
+      const route = tour([false, false, true, false]);
+      const samples = sampleCountedRoute(route, 31).map((sample) => ({
+        ...sample,
+        // Up 600 m over the first two thirds, then down 300 m.
+        elevation:
+          sample.distanceKm <= (2 * countedRouteLengthKm(route)) / 3
+            ? 1000 + (sample.distanceKm / ((2 * countedRouteLengthKm(route)) / 3)) * 600
+            : 1600 - ((sample.distanceKm - (2 * countedRouteLengthKm(route)) / 3) /
+                (countedRouteLengthKm(route) / 3)) * 300,
+      }));
+      const [day1, day2] = splitRouteIntoDays(route, samples);
+      expect(day1.ascentM).toBeCloseTo(600, 0);
+      expect(day1.descentM).toBeCloseTo(0, 0);
+      expect(day2.ascentM).toBeCloseTo(0, 0);
+      expect(day2.descentM).toBeCloseTo(300, 0);
+      expect(day1.hours).toBeCloseTo(walkingHours(day1.km, 600, 0), 1);
+    });
+  });
+
+  it('computes walking time by the DAV/SAC rule', () => {
+    // 8 km flat: 2 h; 900 m up: 3 h + 2 km / 4 / 2.
+    expect(walkingHours(8, 0, 0)).toBeCloseTo(2);
+    expect(walkingHours(2, 900, 0)).toBeCloseTo(3.25);
   });
 });

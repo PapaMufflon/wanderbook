@@ -86,6 +86,24 @@
   color: #a12828;
 }
 
+.research-chat__note {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  align-self: stretch;
+  padding: 0.3rem 0.55rem;
+  border-left: 3px solid #2f855a;
+  border-radius: 0.25rem;
+  background: rgb(47 133 90 / 8%);
+  color: #22543d;
+  font-size: 0.8rem;
+}
+
+.research-chat__link:disabled {
+  color: #9aa7b1;
+  cursor: default;
+}
+
 .research-chat__compose {
   display: flex;
   align-items: flex-end;

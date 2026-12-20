@@ -147,6 +147,21 @@
   stroke-linecap: round;
 }
 
+.route-info-panel__day-boundary {
+  stroke: #3b3f8f;
+  stroke-width: 1.5;
+  stroke-dasharray: 6 3;
+  opacity: 0.8;
+}
+
+.route-info-panel__day-caption {
+  font-size: 10px;
+  font-weight: 600;
+  fill: #3b3f8f;
+  text-anchor: middle;
+  pointer-events: none;
+}
+
 .route-info-panel__marker-guide {
   stroke-width: 1;
   stroke-dasharray: 3 3;
@@ -255,12 +270,7 @@
   // The article fills its section; longer text grows the box and the section scrolls.
   .route-info-panel__article {
     margin-top: 0;
-  }
-
-  .route-info-panel__article-input,
-  app-markdown-preview {
-    flex: 1 0 auto;
-    min-height: calc(4 * 1.65em + 1.8rem);
+    --article-min-height: calc(4 * 1.65em + 1.8rem);
   }
 
   // A section collapsed with a divider: its track shrinks to nothing, the divider stays at the
@@ -412,124 +422,15 @@
 }
 
 .route-info-panel__article {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
   margin-top: 0.25rem;
 }
 
-.route-info-panel__article-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0.75rem;
-}
-
-.route-info-panel__article-status {
-  margin-left: auto;
-  font-size: 0.75rem;
-  color: #5c6f7d;
-}
-
-.route-info-panel__article-status--error {
-  color: #b42318;
-}
-
-.route-info-panel__article-retry {
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  color: #2563eb;
-  text-decoration: underline;
-  text-underline-offset: 0.15em;
-  cursor: pointer;
-}
-
-.route-info-panel__article-input {
-  box-sizing: border-box;
-  display: block;
-  width: 100%;
-  min-height: calc(12 * 1.65em + 1.8rem);
-  margin: 0;
-  padding: 0.9rem 1rem;
-  border: 1px solid #c5d0d8;
-  border-radius: 0.35rem;
-  background: #fff;
-  font-family: Charter, 'Bitstream Charter', 'Iowan Old Style', Georgia, Cambria, serif;
-  font-size: 1.0625rem;
-  line-height: 1.65;
-  color: #1a2b36;
-  overflow-wrap: break-word;
-  resize: vertical;
-  field-sizing: content;
-  outline: none;
-}
-
-.route-info-panel__article-input[hidden] {
-  display: none;
-}
-
-.route-info-panel__article-toggle {
+.route-info-panel__header {
   flex: none;
-  padding: 0.15rem 0.6rem;
-  border: 1px solid #c5d0d8;
-  border-radius: 0.3rem;
-  background: #fff;
-  font: inherit;
-  font-size: 0.75rem;
-  color: #1a2b36;
-  cursor: pointer;
 }
 
-.route-info-panel__article-toggle:hover {
-  background: #f1f5f8;
-}
-
-.route-info-panel__article-toggle[aria-pressed='true'] {
-  border-color: #93c5fd;
-  background: #eff6ff;
-  color: #1d4ed8;
-}
-
-.route-info-panel__article-toggle:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 2px rgb(37 99 235 / 35%);
-}
-
-.route-info-panel__article-input:focus {
-  border-color: #93c5fd;
-  box-shadow: 0 0 0 2px rgb(37 99 235 / 18%);
-}
-
-.route-info-panel__article-input::placeholder {
-  color: #8a9aa6;
-  font-style: italic;
-}
-
-.route-info-panel__article-count {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 0.35rem;
-  margin: 0;
-  font-size: 0.75rem;
-  color: #5c6f7d;
-  font-variant-numeric: tabular-nums;
-}
-
-.route-info-panel__article-count--warn .route-info-panel__article-chars {
-  color: #b45309;
-  font-weight: 600;
-}
-
-.route-info-panel__article-count--over .route-info-panel__article-chars {
-  color: #b42318;
-  font-weight: 600;
-}
-
-.route-info-panel__article-hint {
-  margin-left: auto;
-  color: #8a9aa6;
+.route-info-panel__images-count {
+  white-space: nowrap;
 }
 
 .route-info-panel__sr-only {
@@ -559,34 +460,10 @@
   gap: 0.75rem 1.25rem;
 }
 
-.route-info-panel__field--status {
-  max-width: none;
-}
-
 .route-info-panel__label {
   font-size: 0.75rem;
   font-weight: 600;
   color: #3d5160;
-}
-
-.route-info-panel__name-input {
-  box-sizing: border-box;
-  width: 100%;
-  margin: 0;
-  padding: 0.45rem 0.6rem;
-  border: 1px solid #c5d0d8;
-  border-radius: 0.35rem;
-  background: #fff;
-  font: inherit;
-  font-size: 0.9375rem;
-  font-weight: 600;
-  color: #1a2b36;
-  outline: none;
-}
-
-.route-info-panel__name-input:focus {
-  border-color: #93c5fd;
-  box-shadow: 0 0 0 2px rgb(37 99 235 / 18%);
 }
 
 .route-info-panel__field--folder {
@@ -629,6 +506,28 @@
   flex: 0 0 auto;
   font-size: 0.8125rem;
   color: #5c6f7d;
+}
+
+.route-info-panel__days {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.8125rem;
+  color: #5c6f7d;
+}
+
+.route-info-panel__day-name {
+  display: inline-block;
+  min-width: 3.25rem;
+  font-weight: 600;
+  color: #3b3f8f;
+}
+
+.route-info-panel__day-end {
+  color: #8a99a4;
 }
 
 .route-info-panel__gallery {

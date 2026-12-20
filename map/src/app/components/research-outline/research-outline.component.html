@@ -23,7 +23,7 @@
             class="research-outline__chevron"
             [class.research-outline__chevron--collapsed]="item.collapsed"
             [attr.aria-expanded]="!item.collapsed"
-            [attr.aria-label]="item.collapsed ? 'Expand' : 'Collapse'"
+            [attr.aria-label]="item.collapsed ? 'Aufklappen' : 'Zuklappen'"
             tabindex="-1"
             (mousedown)="$event.preventDefault()"
             (click)="toggleCollapsed(item)"
@@ -48,7 +48,7 @@
               (keydown)="onEditorKeydown($event, item)"
               (paste)="onEditorPaste($event, item)"
               (blur)="onEditorBlur(item)"
-              aria-label="Research note"
+              aria-label="Notiz"
             ></textarea>
           } @else {
             <!-- Kept on one line: the text is pre-wrap, so template whitespace would show. -->
@@ -63,7 +63,7 @@
         <span
           class="research-outline__grip"
           draggable="true"
-          title="Drag to move"
+          title="Ziehen zum Verschieben"
           aria-hidden="true"
           (dragstart)="onGripDragStart($event, item)"
           (dragend)="onGripDragEnd()"
@@ -85,5 +85,5 @@
 
 <div class="research-outline">
   <ng-container [ngTemplateOutlet]="lines" [ngTemplateOutletContext]="{ $implicit: root() }" />
-  <button type="button" class="research-outline__add" (click)="add()">+ New note</button>
+  <button type="button" class="research-outline__add" (click)="add()">+ Neue Notiz</button>
 </div>

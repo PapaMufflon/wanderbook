@@ -23,7 +23,7 @@ out center tags;
 `.trim();
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const OUT_PATH = join(__dirname, '..', 'public', 'huts.geojson');
+const OUT_PATH = join(__dirname, '..', 'data', 'huts.geojson');
 
 /**
  * @param {unknown} value
