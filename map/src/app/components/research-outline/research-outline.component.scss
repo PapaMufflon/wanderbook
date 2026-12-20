@@ -1,0 +1,187 @@
+:host {
+  display: block;
+}
+
+// The research assistant is editing: show the outline, links still open, nothing else reacts.
+:host(.research-outline--readonly) {
+  .research-outline__line,
+  .research-outline__add {
+    pointer-events: none;
+  }
+
+  .research-outline__text a {
+    pointer-events: auto;
+  }
+
+  .research-outline__add {
+    opacity: 0.5;
+  }
+}
+
+.research-outline {
+  font-size: 0.875rem;
+  line-height: 1.45;
+  color: #1a2b36;
+}
+
+.research-outline__children {
+  margin-left: 1.1rem;
+}
+
+.research-outline__line {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.15rem;
+  padding: 0.05rem 0;
+  border-radius: 0.25rem;
+}
+
+.research-outline__line:hover {
+  background: rgb(37 99 235 / 4%);
+}
+
+.research-outline__line--dragging {
+  opacity: 0.45;
+}
+
+// Where a dragged line would land: above, below, or below as the first child.
+.research-outline__line--drop-before::before,
+.research-outline__line--drop-after::after,
+.research-outline__line--drop-child::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: 2px;
+  background: #2563eb;
+  pointer-events: none;
+}
+
+.research-outline__line--drop-before::before {
+  top: -1px;
+}
+
+.research-outline__line--drop-after::after,
+.research-outline__line--drop-child::after {
+  bottom: -1px;
+}
+
+.research-outline__line--drop-child::after {
+  left: 1.1rem;
+}
+
+.research-outline__chevron,
+.research-outline__bullet {
+  flex: 0 0 auto;
+  width: 1.1rem;
+  height: 1.3rem;
+  text-align: center;
+  line-height: 1.3rem;
+  color: #5c6f7d;
+}
+
+.research-outline__chevron {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 0.8rem;
+  cursor: pointer;
+  transition: transform 0.1s ease;
+}
+
+.research-outline__chevron--collapsed {
+  transform: rotate(-90deg);
+}
+
+.research-outline__chevron:hover {
+  color: #2563eb;
+}
+
+.research-outline__bullet {
+  font-size: 0.75rem;
+  color: #9aa9b4;
+}
+
+.research-outline__body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+// Text and editor share metrics, so switching between them doesn't move the line.
+.research-outline__text,
+.research-outline__editor {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  min-height: 1.3rem;
+  margin: 0;
+  padding: 0;
+  font: inherit;
+  line-height: 1.3rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.research-outline__text {
+  cursor: text;
+}
+
+.research-outline__text a {
+  color: #2563eb;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.research-outline__editor {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  resize: none;
+  overflow: hidden;
+  field-sizing: content;
+  outline: none;
+}
+
+.research-outline__summary {
+  overflow: hidden;
+  font-size: 0.75rem;
+  color: #5c6f7d;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.research-outline__grip {
+  flex: 0 0 auto;
+  width: 1.1rem;
+  height: 1.3rem;
+  line-height: 1.3rem;
+  text-align: center;
+  color: #8a9aa6;
+  cursor: grab;
+  visibility: hidden;
+  user-select: none;
+}
+
+.research-outline__line:hover .research-outline__grip {
+  visibility: visible;
+}
+
+.research-outline__add {
+  margin: 0.2rem 0 0;
+  padding: 0.15rem 0.35rem 0.15rem 1.25rem;
+  border: 0;
+  border-radius: 0.25rem;
+  background: none;
+  font: inherit;
+  font-size: 0.8125rem;
+  color: #5c6f7d;
+  cursor: pointer;
+}
+
+.research-outline__add:hover,
+.research-outline__add:focus-visible {
+  background: rgb(37 99 235 / 6%);
+  color: #2563eb;
+  outline: none;
+}

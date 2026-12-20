@@ -1,0 +1,103 @@
+@if (chapter(); as ch) {
+  <div class="chapter-editor" [class.chapter-editor--notes-closed]="!notesOpen()">
+    <div class="chapter-editor__main">
+      <div class="chapter-editor__column">
+        <app-editor-header
+          [title]="ch.title"
+          titleLabel="Kapiteltitel"
+          [hasText]="draft().trim().length > 0"
+          [done]="ch.done"
+          [chars]="chars()"
+          [target]="ch.targetChars ?? null"
+          [saveState]="saveState()"
+          [saveError]="saveError()"
+          [selectTitle]="selectTitle()"
+          [menuLabel]="'Aktionen für ' + ch.title"
+          (titleInput)="onTitleInput($event)"
+          (titleCommit)="onTitleCommit($event)"
+          (titleCancel)="onTitleCancel()"
+          (titleSelected)="onTitleSelected()"
+          (doneChange)="onDoneChange($event)"
+          (retry)="retry()"
+        >
+          @if (editingTarget()) {
+            <label headerExtras class="chapter-editor__target">
+              Ziel
+              <input
+                #targetInput
+                class="chapter-editor__target-input"
+                type="number"
+                min="1"
+                step="100"
+                [value]="ch.targetChars ?? ''"
+                placeholder="z. B. 3000"
+                (keydown)="onTargetKeydown($event)"
+                (blur)="commitTarget($any($event.target).value)"
+              />
+              Zeichen
+            </label>
+          }
+          <button menuItems type="button" role="menuitem" (click)="startTarget()">
+            {{ ch.targetChars ? 'Zeichenziel ändern …' : 'Zeichenziel festlegen …' }}
+          </button>
+          @if (ch.targetChars) {
+            <button menuItems type="button" role="menuitem" (click)="removeTarget()">
+              Zeichenziel entfernen
+            </button>
+          }
+          <button menuItems type="button" role="menuitem" (click)="actions.switchSection(ch.id)">
+            {{ ch.section === 'front' ? 'In den Anhang' : 'In den Vorspann' }}
+          </button>
+          <button
+            menuItems
+            type="button"
+            role="menuitem"
+            class="menu-item--danger"
+            (click)="actions.removeChapter(ch.id)"
+          >
+            Kapitel entfernen
+          </button>
+        </app-editor-header>
+
+        <app-article-editor
+          class="chapter-editor__text"
+          [docId]="ch.id"
+          [text]="ch.text"
+          [save]="saveText"
+          [target]="ch.targetChars ?? null"
+          (draftChange)="draft.set($event)"
+          (statusChange)="onTextStatus($event)"
+        />
+      </div>
+    </div>
+
+    <aside class="chapter-notes" aria-labelledby="chapter-notes-title">
+      <div class="chapter-notes__head">
+        <button
+          type="button"
+          class="chapter-notes__toggle"
+          [attr.aria-expanded]="notesOpen()"
+          aria-controls="chapter-notes-body"
+          [title]="notesOpen() ? 'Notizen einklappen' : 'Notizen aufklappen'"
+          (click)="toggleNotes()"
+        >
+          <span id="chapter-notes-title" class="chapter-notes__title">Notizen</span>
+          @if (!notesOpen() && notesCount() > 0) {
+            <span class="chapter-notes__count">{{ notesCount() }}</span>
+          }
+          <span aria-hidden="true">{{ notesOpen() ? '»' : '«' }}</span>
+        </button>
+      </div>
+      @if (notesOpen()) {
+        <div id="chapter-notes-body" class="chapter-notes__body" [title]="notesKeyHints">
+          <p class="chapter-notes__hint">Recherche und Stichworte. Zählt nicht zum Buchtext.</p>
+          <app-research-outline
+            [items]="notesDraft()"
+            [resetKey]="notesChapterId"
+            (itemsChange)="onNotesChange($event)"
+          />
+        </div>
+      }
+    </aside>
+  </div>
+}

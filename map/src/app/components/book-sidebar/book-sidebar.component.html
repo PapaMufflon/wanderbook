@@ -1,0 +1,241 @@
+<nav class="book-sidebar" aria-label="Inhaltsverzeichnis">
+  <header class="book-sidebar__header">
+    <button
+      type="button"
+      class="book-sidebar__title"
+      [class.book-sidebar__title--selected]="isMapSelected()"
+      title="Karte mit allen Touren"
+      (click)="navigation.openMap()"
+    >
+      Leichte Hüttentouren
+    </button>
+  </header>
+
+  <div
+    class="book-sidebar__tree"
+    role="tree"
+    aria-label="Kapitel und Touren in Druckreihenfolge"
+    (keydown)="onTreeKeydown($event)"
+  >
+    @for (section of sections(); track section.key) {
+      @let collapsed = navigation.isCollapsed(section.key);
+      <section
+        class="toc-section"
+        role="none"
+        (dragover)="onSectionDragOver($event, section)"
+        (drop)="onDrop($event)"
+      >
+        <div
+          class="toc-section__head"
+          role="treeitem"
+          [attr.data-key]="sectionKey(section.key)"
+          [attr.aria-expanded]="!collapsed"
+          [attr.aria-selected]="section.key === 'tours' && isMapSelected()"
+          [attr.aria-level]="1"
+          [attr.tabindex]="tabStop() === sectionKey(section.key) ? 0 : -1"
+          (focus)="onItemFocus(sectionKey(section.key))"
+        >
+          <button
+            type="button"
+            class="toc-section__chevron"
+            tabindex="-1"
+            [attr.aria-label]="(collapsed ? 'Aufklappen: ' : 'Zuklappen: ') + section.label"
+            (click)="navigation.toggle(section.key)"
+          >
+            <span aria-hidden="true">{{ collapsed ? '▸' : '▾' }}</span>
+          </button>
+          <button
+            type="button"
+            class="toc-section__title"
+            [class.toc-section__title--selected]="section.key === 'tours' && isMapSelected()"
+            tabindex="-1"
+            [title]="section.key === 'tours' ? 'Karte mit allen Touren' : ''"
+            (click)="onSectionTitle(section.key)"
+          >
+            {{ section.label }}
+          </button>
+          @if (section.key === 'tours') {
+            <span class="toc-section__progress" title="Fertige Touren / alle Touren">
+              {{ toursDone() }}/{{ section.entries.length }}
+            </span>
+          }
+          <button
+            type="button"
+            class="toc-section__add"
+            tabindex="-1"
+            [attr.aria-label]="section.key === 'tours' ? 'Neue Tour planen' : 'Kapitel anlegen in ' + section.label"
+            [title]="section.key === 'tours' ? 'Neue Tour planen' : 'Kapitel anlegen'"
+            (click)="add(section.key)"
+          >
+            +
+          </button>
+        </div>
+
+        @if (!collapsed) {
+          @if (section.entries.length > 0) {
+            <ul class="toc-section__list" role="group">
+              @for (entry of section.entries; track entry.key) {
+                @let line = dropLine(entry);
+                <li
+                  class="toc-row"
+                  role="treeitem"
+                  [attr.data-key]="entry.key"
+                  [attr.aria-level]="2"
+                  [attr.aria-selected]="isSelected(entry)"
+                  [attr.aria-label]="rowLabel(entry)"
+                  [attr.tabindex]="tabStop() === entry.key ? 0 : -1"
+                  [class.toc-row--selected]="isSelected(entry)"
+                  [class.toc-row--hovered]="isHovered(entry)"
+                  [class.toc-row--dragging]="dragging()?.key === entry.key"
+                  [class.toc-row--drop-before]="line === 'before'"
+                  [class.toc-row--drop-after]="line === 'after'"
+                  [attr.draggable]="renamingKey() !== entry.key"
+                  (focus)="onItemFocus(entry.key)"
+                  (click)="open(entry)"
+                  (contextmenu)="openMenu($event, entry)"
+                  (mouseenter)="onRowEnter(entry)"
+                  (mouseleave)="onRowLeave(entry)"
+                  (dragstart)="onDragStart($event, entry)"
+                  (dragend)="onDragEnd()"
+                  (dragover)="onRowDragOver($event, entry)"
+                  (drop)="onDrop($event)"
+                >
+                  <span
+                    class="toc-row__status"
+                    [class.toc-row__status--done]="entry.status === 'done'"
+                    [class.toc-row__status--progress]="entry.status === 'progress'"
+                    [title]="statusLabel(entry.status)"
+                    aria-hidden="true"
+                    >{{ statusSymbol(entry.status) }}</span
+                  >
+                  @if (entry.number != null) {
+                    <span class="toc-row__number" aria-hidden="true">{{ entry.number }}</span>
+                  }
+                  @if (renamingKey() === entry.key) {
+                    <input
+                      class="toc-row__rename"
+                      type="text"
+                      [value]="entry.title"
+                      [attr.aria-label]="'Neuer Titel für ' + entry.title"
+                      maxlength="200"
+                      (click)="$event.stopPropagation()"
+                      (keydown)="onRenameKeydown($event, entry)"
+                      (blur)="commitRename(entry, $any($event.target).value)"
+                    />
+                  } @else {
+                    <span
+                      class="toc-row__title"
+                      [style.background]="entry.difficulty"
+                      [title]="entry.title"
+                      aria-hidden="true"
+                      >{{ entry.title }}</span
+                    >
+                  }
+                  @if (entry.aiGenerated) {
+                    <span class="toc-row__ai-pill" title="Von KI geplant" aria-hidden="true">KI</span>
+                  }
+                  <span
+                    class="toc-row__count"
+                    [class.toc-row__count--empty]="entry.chars === 0"
+                    aria-hidden="true"
+                    >{{ countLabel(entry) }}</span
+                  >
+                  <button
+                    type="button"
+                    class="toc-row__more"
+                    tabindex="-1"
+                    [attr.aria-label]="'Aktionen für ' + entry.title"
+                    title="Aktionen"
+                    (click)="openMenu($event, entry)"
+                  >
+                    …
+                  </button>
+                </li>
+              }
+            </ul>
+          } @else {
+            <div class="toc-empty" [class.toc-empty--drop]="dropAtEmpty(section.key)">
+              @if (section.key === 'tours') {
+                <p class="toc-empty__text">Noch keine Touren</p>
+                <button type="button" class="toc-empty__btn" (click)="add('tours')">
+                  Tour planen
+                </button>
+              } @else {
+                <p class="toc-empty__text">Noch keine Kapitel</p>
+                <button type="button" class="toc-empty__btn" (click)="add(section.key)">
+                  Kapitel anlegen
+                </button>
+                @if (section.key === 'front') {
+                  <p class="toc-empty__hint">Vorschläge:</p>
+                  <div class="toc-empty__suggestions">
+                    @for (title of frontSuggestions; track title) {
+                      <button
+                        type="button"
+                        class="toc-empty__suggestion"
+                        [attr.aria-label]="'Kapitel «' + title + '» anlegen'"
+                        (click)="actions.addChapter('front', title)"
+                      >
+                        + {{ title }}
+                      </button>
+                    }
+                  </div>
+                }
+              }
+            </div>
+          }
+        }
+      </section>
+    }
+  </div>
+
+  @if (menu(); as m) {
+    <div
+      class="toc-menu"
+      role="menu"
+      [attr.aria-label]="'Aktionen für ' + m.entry.title"
+      [style.left.px]="m.x"
+      [style.top.px]="m.y"
+      (click)="$event.stopPropagation()"
+      (keydown)="onMenuKeydown($event)"
+    >
+      <button type="button" class="toc-menu__item" role="menuitem" (click)="menuRename()">
+        Umbenennen
+      </button>
+      <button
+        type="button"
+        class="toc-menu__item"
+        role="menuitem"
+        [disabled]="isFirst(m.entry)"
+        (click)="menuStep(-1)"
+      >
+        Nach oben
+      </button>
+      <button
+        type="button"
+        class="toc-menu__item"
+        role="menuitem"
+        [disabled]="isLast(m.entry)"
+        (click)="menuStep(1)"
+      >
+        Nach unten
+      </button>
+      @if (m.entry.kind === 'chapter') {
+        <button type="button" class="toc-menu__item" role="menuitem" (click)="menuSwitchSection()">
+          {{ m.entry.section === 'front' ? 'In den Anhang' : 'In den Vorspann' }}
+        </button>
+      } @else {
+        <button type="button" class="toc-menu__item" role="menuitem" (click)="menuEditRoute()">
+          Route bearbeiten
+        </button>
+      }
+      <button
+        type="button"
+        class="toc-menu__item toc-menu__item--danger"
+        role="menuitem"
+        (click)="menuRemove()"
+      >
+        Entfernen
+      </button>
+    </div>
+  }
+</nav>

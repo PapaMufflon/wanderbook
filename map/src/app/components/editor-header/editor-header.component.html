@@ -1,0 +1,90 @@
+<header class="editor-header">
+  <div class="editor-header__row">
+    <label class="editor-header__sr-only" for="editor-title">{{ titleLabel() }}</label>
+    <input
+      #titleField
+      id="editor-title"
+      class="editor-header__title"
+      type="text"
+      maxlength="200"
+      autocomplete="off"
+      [value]="draftTitle()"
+      (focus)="onTitleFocus()"
+      (input)="onTitleInput($event)"
+      (keydown)="onTitleKeydown($event)"
+      (blur)="onTitleBlur()"
+    />
+
+    <label class="editor-header__status" [class.editor-header__status--done]="done()">
+      <span class="editor-header__status-symbol" aria-hidden="true">{{ statusSymbol() }}</span>
+      <span class="editor-header__sr-only">Status</span>
+      <select
+        class="editor-header__status-select"
+        [value]="done() ? 'done' : 'auto'"
+        (change)="onStatusChange($event)"
+      >
+        <option value="auto" [selected]="!done()">{{ autoStatusLabel() }}</option>
+        <option value="done" [selected]="done()">Fertig</option>
+      </select>
+    </label>
+
+    <div class="editor-header__menu-wrap">
+      <button
+        type="button"
+        class="editor-header__more"
+        [attr.aria-label]="menuLabel()"
+        [attr.aria-expanded]="menuOpen()"
+        aria-haspopup="menu"
+        title="Weitere Aktionen"
+        (click)="toggleMenu($event)"
+      >
+        …
+      </button>
+      @if (menuOpen()) {
+        <div
+          class="editor-header__menu"
+          role="menu"
+          (click)="menuOpen.set(false)"
+          (keydown)="onMenuKeydown($event)"
+        >
+          <ng-content select="[menuItems]" />
+        </div>
+      }
+    </div>
+  </div>
+
+  <div class="editor-header__row editor-header__row--meta">
+    <span
+      class="editor-header__chars"
+      [class.editor-header__chars--good]="counter() === 'good'"
+      [class.editor-header__chars--over]="counter() === 'over'"
+      [title]="target() ? 'Ziel ±10 % ist grün, darüber orange' : ''"
+    >
+      {{ charsLabel() }}
+    </span>
+    <ng-content select="[headerExtras]" />
+    <span
+      class="editor-header__save"
+      [class.editor-header__save--error]="saveState() === 'error'"
+      role="status"
+    >
+      @switch (saveState()) {
+        @case ('dirty') {
+          Speichert …
+        }
+        @case ('saving') {
+          Speichert …
+        }
+        @case ('error') {
+          <span [title]="saveError() ?? ''">Nicht gespeichert</span> ·
+          <button type="button" class="editor-header__retry" (click)="retry.emit()">
+            Erneut versuchen
+          </button>
+        }
+        @default {
+          Gespeichert
+        }
+      }
+    </span>
+  </div>
+</header>

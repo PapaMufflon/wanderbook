@@ -1,0 +1,89 @@
+<ng-template #lines let-items>
+  @for (item of items; track item.id) {
+    <div class="research-outline__item">
+      <div
+        class="research-outline__line"
+        [class.research-outline__line--dragging]="draggingId() === item.id"
+        [class.research-outline__line--drop-before]="
+          dropMark()?.id === item.id && dropMark()?.place === 'before'
+        "
+        [class.research-outline__line--drop-after]="
+          dropMark()?.id === item.id && dropMark()?.place === 'after'
+        "
+        [class.research-outline__line--drop-child]="
+          dropMark()?.id === item.id && dropMark()?.place === 'firstChild'
+        "
+        (dragover)="onLineDragOver($event, item)"
+        (dragleave)="onLineDragLeave($event, item)"
+        (drop)="onLineDrop($event, item)"
+      >
+        @if (item.children.length > 0) {
+          <button
+            type="button"
+            class="research-outline__chevron"
+            [class.research-outline__chevron--collapsed]="item.collapsed"
+            [attr.aria-expanded]="!item.collapsed"
+            [attr.aria-label]="item.collapsed ? 'Aufklappen' : 'Zuklappen'"
+            tabindex="-1"
+            (mousedown)="$event.preventDefault()"
+            (click)="toggleCollapsed(item)"
+          >
+            ▾
+          </button>
+        } @else {
+          <span class="research-outline__bullet" aria-hidden="true">•</span>
+        }
+
+        <div class="research-outline__body">
+          @if (editingId() === item.id) {
+            <textarea
+              class="research-outline__editor"
+              rows="1"
+              lang="de"
+              spellcheck="true"
+              autocomplete="off"
+              [attr.data-line-id]="item.id"
+              [value]="item.text"
+              (input)="onEditorInput($event, item)"
+              (keydown)="onEditorKeydown($event, item)"
+              (paste)="onEditorPaste($event, item)"
+              (blur)="onEditorBlur(item)"
+              aria-label="Notiz"
+            ></textarea>
+          } @else {
+            <!-- Kept on one line: the text is pre-wrap, so template whitespace would show. -->
+            <!-- prettier-ignore -->
+            <div class="research-outline__text" (mousedown)="onTextMouseDown($event, item)">@for (segment of segments(item.text); track $index) {@if (segment.isLink) {<a [href]="segment.text" target="_blank" rel="noopener noreferrer">{{ segment.text }}</a>} @else {<span>{{ segment.text }}</span>}}</div>
+          }
+          @if (item.collapsed && summary(item); as hidden) {
+            <div class="research-outline__summary" [title]="hidden">{{ hidden }}</div>
+          }
+        </div>
+
+        <span
+          class="research-outline__grip"
+          draggable="true"
+          title="Ziehen zum Verschieben"
+          aria-hidden="true"
+          (dragstart)="onGripDragStart($event, item)"
+          (dragend)="onGripDragEnd()"
+          >⠿</span
+        >
+      </div>
+
+      @if (item.children.length > 0 && !item.collapsed) {
+        <div class="research-outline__children">
+          <ng-container
+            [ngTemplateOutlet]="lines"
+            [ngTemplateOutletContext]="{ $implicit: item.children }"
+          />
+        </div>
+      }
+    </div>
+  }
+</ng-template>
+
+<div class="research-outline">
+  <ng-container [ngTemplateOutlet]="lines" [ngTemplateOutletContext]="{ $implicit: root() }" />
+  <button type="button" class="research-outline__add" (click)="add()">+ Neue Notiz</button>
+</div>

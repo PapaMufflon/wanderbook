@@ -1,0 +1,23 @@
+@if (message()) {
+  <div class="map-progress-overlay" role="status" aria-live="polite">
+    <div class="map-progress-overlay__content">
+      <span class="map-progress-overlay__spinner" aria-hidden="true"></span>
+      <span class="map-progress-overlay__message">{{ message() }}</span>
+    </div>
+    @if (progress() != null) {
+      <div
+        class="map-progress-overlay__bar"
+        role="progressbar"
+        [attr.aria-valuenow]="progressPercent()"
+        aria-valuemin="0"
+        aria-valuemax="100"
+      >
+        <span class="map-progress-overlay__bar-fill" [style.width.%]="progress()! * 100"></span>
+      </div>
+    } @else {
+      <div class="map-progress-overlay__bar map-progress-overlay__bar--indeterminate" aria-hidden="true">
+        <span class="map-progress-overlay__bar-fill"></span>
+      </div>
+    }
+  </div>
+}

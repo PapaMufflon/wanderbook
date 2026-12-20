@@ -1,0 +1,559 @@
+<section
+  class="route-info-panel__chart-block"
+  aria-label="Höhenprofil"
+  [attr.aria-hidden]="topHidden() || null"
+>
+  <button
+    type="button"
+    class="route-info-panel__close"
+    aria-label="Tourdetails schliessen"
+    (click)="closePanel()"
+  >
+    ×
+  </button>
+
+  <div class="route-info-panel__chart-wrap" #chartContainer>
+    @if (loading()) {
+      <div class="route-info-panel__status route-info-panel__status--loading">
+        <span class="route-info-panel__spinner" aria-hidden="true"></span>
+        <span>Höhenprofil wird geladen …</span>
+      </div>
+    } @else if (error()) {
+      <p class="route-info-panel__status route-info-panel__status--error">{{ error() }}</p>
+    } @else if (chartPoints().length < 2) {
+      <p class="route-info-panel__status">Zu wenig Routendaten für ein Profil.</p>
+    } @else {
+      <svg
+        #chartSvg
+        class="route-info-panel__chart"
+        [attr.viewBox]="'0 0 ' + chartLayout().width + ' ' + chartLayout().height"
+        role="img"
+        [attr.aria-label]="chartAriaLabel()"
+      >
+        @for (tick of yTicks(); track tick.value) {
+          <line
+            class="route-info-panel__grid-line"
+            [attr.x1]="chartLayout().padding.left"
+            [attr.x2]="chartLayout().width - chartLayout().padding.right"
+            [attr.y1]="tick.position"
+            [attr.y2]="tick.position"
+          />
+          <text
+            class="route-info-panel__axis-label route-info-panel__axis-label--y"
+            [attr.x]="chartLayout().padding.left - 6"
+            [attr.y]="tick.position"
+          >
+            {{ tick.label }}
+          </text>
+        }
+
+        @for (tick of xTicks(); track tick.value) {
+          <text
+            class="route-info-panel__axis-label route-info-panel__axis-label--x"
+            [attr.x]="tick.position"
+            [attr.y]="chartLayout().height - 6"
+          >
+            {{ tick.label }}
+          </text>
+        }
+
+        @for (tick of hutDistanceLabels(); track tick.value + tick.label) {
+          <text
+            class="route-info-panel__axis-label route-info-panel__axis-label--x route-info-panel__axis-label--hut"
+            [attr.x]="tick.position"
+            [attr.y]="chartLayout().height - 6"
+          >
+            {{ tick.label }}
+          </text>
+        }
+
+        @for (boundary of dayBoundaries(); track boundary.label) {
+          <line
+            class="route-info-panel__day-boundary"
+            [attr.x1]="boundary.x"
+            [attr.x2]="boundary.x"
+            [attr.y1]="chartLayout().padding.top"
+            [attr.y2]="chartLayout().height - chartLayout().padding.bottom"
+          >
+            <title>{{ boundary.label }}</title>
+          </line>
+        }
+        @for (caption of dayCaptions(); track caption.label) {
+          <text
+            class="route-info-panel__day-caption"
+            [attr.x]="caption.x"
+            [attr.y]="chartLayout().padding.top + 10"
+          >
+            {{ caption.label }}
+          </text>
+        }
+
+        <polygon class="route-info-panel__area" [attr.points]="chartArea()" />
+        <polyline class="route-info-panel__line" [attr.points]="chartLine()" />
+
+        @for (point of markerPoints(); track point.marker.id + point.marker.kind) {
+          <line
+            class="route-info-panel__marker-guide"
+            [class.route-info-panel__marker-guide--waypoint]="point.marker.kind === 'waypoint'"
+            [class.route-info-panel__marker-guide--hut]="point.marker.kind === 'hut'"
+            [attr.x1]="point.x"
+            [attr.x2]="point.x"
+            [attr.y1]="point.y"
+            [attr.y2]="point.axisY"
+          />
+          <circle
+            class="route-info-panel__marker"
+            [class.route-info-panel__marker--waypoint]="point.marker.kind === 'waypoint'"
+            [class.route-info-panel__marker--hut]="point.marker.kind === 'hut'"
+            [attr.cx]="point.x"
+            [attr.cy]="point.y"
+            r="4"
+          />
+        }
+      </svg>
+
+      <div class="route-info-panel__marker-labels" aria-hidden="true">
+        @for (label of markerLabels(); track label.id) {
+          <span
+            class="route-info-panel__marker-label route-info-panel__marker-label--hut"
+            [style.left.%]="label.leftPct"
+            [style.top.%]="label.topPct"
+          >
+            {{ label.label }}
+          </span>
+        }
+      </div>
+    }
+  </div>
+</section>
+
+<section class="route-info-panel__metadata" aria-label="Tourdetails">
+  <app-editor-header
+    class="route-info-panel__header"
+    [title]="route().name"
+    titleLabel="Name der Tour"
+    [hasText]="draftArticle().trim().length > 0"
+    [done]="route().marks.text"
+    [chars]="articleChars()"
+    [target]="articleTarget"
+    [saveState]="articleStatus().state"
+    [saveError]="articleStatus().error"
+    [menuLabel]="'Aktionen für ' + route().name"
+    (titleInput)="onTitleInput($event)"
+    (titleCommit)="onTitleCommit($event)"
+    (titleCancel)="onTitleCancel()"
+    (doneChange)="onDoneChange($event)"
+    (retry)="retryArticleSave()"
+  >
+    <span headerExtras class="route-info-panel__images-count">
+      {{ imageCount() }} {{ imageCount() === 1 ? 'Bild' : 'Bilder' }} (Ziel 5–10)
+    </span>
+    <app-route-marks
+      headerExtras
+      class="route-info-panel__header-marks"
+      [marks]="currentMarks()"
+      [keys]="['hike', 'photo']"
+      [disabled]="savingMarks"
+      (marksChange)="onMarksChange($event)"
+    />
+    <button menuItems type="button" role="menuitem" (click)="actions.editRoute(route().id)">
+      Route bearbeiten
+    </button>
+    <button
+      menuItems
+      type="button"
+      role="menuitem"
+      class="menu-item--danger"
+      (click)="actions.removeTour(route().id)"
+    >
+      Tour entfernen
+    </button>
+  </app-editor-header>
+  @if (marksError()) {
+    <p class="route-info-panel__rename-error">{{ marksError() }}</p>
+  }
+
+  <div
+    #columns
+    class="route-info-panel__columns"
+    [class.route-info-panel__columns--meta-hidden]="metaHidden()"
+    [class.route-info-panel__columns--article-hidden]="articleHidden()"
+    [class.route-info-panel__columns--write-hidden]="writeColHidden()"
+    [class.route-info-panel__columns--images-hidden]="imagesHidden()"
+    [style.--write-col-size.px]="writeColSize()"
+    [style.--meta-size]="metaSizeCss()"
+  >
+    <div #info class="route-info-panel__info">
+      <div class="route-info-panel__row">
+        <p class="route-info-panel__meta">
+          {{ formatDistanceKm(totalKm()) }}
+          · ↑ {{ formatElevationM(ascentM()) }} · ↓ {{ formatElevationM(descentM()) }}
+          @if (elevationStats(); as stats) {
+            <br />
+            <span title="Tiefster Punkt">▼ {{ formatElevationM(stats.minM) }}</span>
+            · <span title="Höchster Punkt">▲ {{ formatElevationM(stats.maxM) }}</span> ·
+            <span title="80 % der Route liegen in diesem Höhenband">
+              80%: {{ formatElevationM(stats.coreFromM) }}–{{ formatElevationM(stats.coreToM) }}
+            </span>
+          }
+        </p>
+      </div>
+
+      @if (days().length > 0) {
+        <ol class="route-info-panel__days" aria-label="Tage der Tour">
+          @for (day of days(); track day.day) {
+            <li class="route-info-panel__day">
+              <span class="route-info-panel__day-name">Tag {{ day.day }}</span>
+              {{ formatDistanceKm(day.km) }}
+              @if (day.ascentM != null && day.descentM != null) {
+                · ↑ {{ formatElevationM(day.ascentM) }} · ↓ {{ formatElevationM(day.descentM) }}
+              }
+              @if (day.hours != null) {
+                · <span title="Gehzeit nach DAV/SAC-Regel, ohne Pausen">~{{ formatWalkingHours(day.hours) }} h</span>
+              }
+              <span class="route-info-panel__day-end">
+                {{ day.overnight ? '→ Übernachtung bei Wegpunkt ' + day.endWaypoint : '→ Ziel bei Wegpunkt ' + day.endWaypoint }}
+              </span>
+            </li>
+          }
+        </ol>
+      }
+
+      <section class="route-info-panel__research" aria-labelledby="route-meta-research-label">
+        <div class="route-info-panel__research-head">
+          <button
+            type="button"
+            class="route-info-panel__research-toggle"
+            [attr.aria-expanded]="researchOpen()"
+            aria-controls="route-meta-research"
+            (click)="toggleResearch()"
+          >
+            <span
+              class="route-info-panel__research-chevron"
+              [class.route-info-panel__research-chevron--collapsed]="!researchOpen()"
+              aria-hidden="true"
+              >▾</span
+            >
+            <span
+              id="route-meta-research-label"
+              class="route-info-panel__label"
+              [title]="researchKeyHints"
+              >Recherche</span
+            >
+            @if (!researchOpen()) {
+              <span class="route-info-panel__research-hint">{{ researchClosedHint() }}</span>
+            }
+          </button>
+          <span class="route-info-panel__research-actions">
+            <span
+              class="route-info-panel__article-status"
+              [class.route-info-panel__article-status--error]="researchSaveState() === 'error'"
+            >
+              @switch (researchSaveState()) {
+                @case ('dirty') {
+                  Ungespeicherte Änderungen
+                }
+                @case ('saving') {
+                  Speichert …
+                }
+                @case ('saved') {
+                  Gespeichert
+                }
+                @case ('error') {
+                  {{ researchError() }} ·
+                  <button
+                    type="button"
+                    class="route-info-panel__article-retry"
+                    (click)="retryResearchSave()"
+                  >
+                    Erneut versuchen
+                  </button>
+                }
+              }
+            </span>
+            <button
+              type="button"
+              class="route-info-panel__research-chat-toggle"
+              title="Alle Recherchenotizen in die Zwischenablage kopieren"
+              [disabled]="!researchHasNotes()"
+              (click)="copyResearch()"
+            >
+              @switch (researchCopyState()) {
+                @case ('copied') {
+                  ✓ Kopiert
+                }
+                @case ('failed') {
+                  Kopieren fehlgeschlagen
+                }
+                @default {
+                  ⧉ Kopieren
+                }
+              }
+            </button>
+            <button
+              type="button"
+              class="route-info-panel__research-chat-toggle"
+              [class.route-info-panel__research-chat-toggle--on]="researchChatOpen()"
+              [attr.aria-pressed]="researchChatOpen()"
+              title="Mit Claude über diese Tour sprechen: Recherchenotizen und Änderungen an der Route"
+              (click)="toggleResearchChat()"
+            >
+              ✦ Claude fragen
+            </button>
+          </span>
+        </div>
+        @if (researchOpen()) {
+          <div class="route-info-panel__research-body">
+            <div
+              class="route-info-panel__research-grid"
+              [class.route-info-panel__research-grid--chat]="researchChatOpen()"
+            >
+              <app-research-outline
+                id="route-meta-research"
+                [items]="draftResearch()"
+                [resetKey]="researchRouteId"
+                [readonly]="researchChatBusy()"
+                (itemsChange)="onResearchChange($event)"
+              />
+              @if (researchChatOpen()) {
+                <app-research-chat
+                  class="route-info-panel__research-chat"
+                  [routeId]="researchRouteId"
+                  [research]="draftResearch()"
+                  [route]="route()"
+                  [beforeSend]="flushResearchForChat"
+                  (researchChange)="onChatResearch($event)"
+                  (routeChange)="onChatRoute($event)"
+                  (routeUndo)="onChatRouteUndo($event)"
+                  (busyChange)="researchChatBusy.set($event)"
+                />
+              }
+            </div>
+          </div>
+        }
+      </section>
+    </div>
+
+    <app-splitter
+      class="route-info-panel__split route-info-panel__split--meta"
+      orientation="row"
+      label="Grösse von Details und Buchtext ändern"
+      [size]="metaSplitSize()"
+      [min]="metaMin"
+      [max]="metaMax()"
+      [collapsible]="['before', 'after']"
+      [collapsed]="metaCollapsed()"
+      (sizeChange)="onMetaSizeChange($event)"
+      (collapse)="onMetaCollapse($event)"
+      (reset)="resetMetaSize()"
+    >
+      @if (metaHidden()) {
+        <button
+          type="button"
+          class="splitter-restore splitter-restore--below"
+          (click)="showSections('meta')"
+        >
+          ▾ Daten &amp; Recherche
+        </button>
+      } @else if (articleHidden()) {
+        <button
+          type="button"
+          class="splitter-restore splitter-restore--above"
+          (click)="showSections('article')"
+        >
+          ▴ Buchtext
+        </button>
+      }
+    </app-splitter>
+
+    <app-article-editor
+      class="route-info-panel__article"
+      [docId]="route().id"
+      [text]="route().article ?? ''"
+      [save]="saveArticle"
+      [target]="articleTarget"
+      placeholder="Hier schreiben … Wie war die Tour? Markdown ist erlaubt."
+      (draftChange)="draftArticle.set($event)"
+      (statusChange)="articleStatus.set($event)"
+    />
+
+    <app-splitter
+      class="route-info-panel__split route-info-panel__split--cols"
+      orientation="column"
+      label="Grösse von Schreibspalte und Bildern ändern"
+      [size]="colSplitSize()"
+      [min]="writeColMin"
+      [max]="writeColMax()"
+      [collapsible]="['before', 'after']"
+      [collapsed]="colCollapsed()"
+      (sizeChange)="onWriteColSizeChange($event)"
+      (collapse)="onColCollapse($event)"
+      (reset)="resetWriteColSize()"
+    >
+      @if (writeColHidden()) {
+        <button
+          type="button"
+          class="splitter-restore splitter-restore--end"
+          (click)="showSections('writeCol')"
+        >
+          ▸ Details &amp; Buchtext
+        </button>
+      } @else if (imagesHidden()) {
+        <button
+          type="button"
+          class="splitter-restore splitter-restore--start"
+          (click)="showSections('images')"
+        >
+          ◂ Bilder
+        </button>
+      }
+    </app-splitter>
+
+    <div class="route-info-panel__media-col">
+      <div class="route-info-panel__field route-info-panel__field--folder">
+        <label class="route-info-panel__label" for="route-meta-folder">Bildordner</label>
+        <input
+          #folderInput
+          id="route-meta-folder"
+          class="route-info-panel__folder-input"
+          type="text"
+          [value]="draftFolder()"
+          (input)="onDraftFolderInput($event)"
+          (focus)="onFolderFocus()"
+          (keydown)="onFolderKeydown($event)"
+          (blur)="commitFolderEdit()"
+          placeholder="\\server\freigabe\pfad oder D:\Fotos\tour"
+          aria-label="Pfad zum Bildordner"
+          spellcheck="false"
+          autocomplete="off"
+        />
+        @if (folderError()) {
+          <p class="route-info-panel__rename-error">{{ folderError() }}</p>
+        }
+      </div>
+
+      @if (route().imageFolder) {
+        <section class="route-info-panel__gallery" aria-label="Bilder der Tour">
+          @if (imagesLoading()) {
+            <p class="route-info-panel__gallery-status">Bilder werden geladen …</p>
+          } @else if (imagesError()) {
+            <p class="route-info-panel__gallery-status route-info-panel__gallery-status--error">
+              {{ imagesError() }}
+            </p>
+          } @else if (images().length === 0) {
+            <p class="route-info-panel__gallery-status">Keine Bilder in diesem Ordner.</p>
+          } @else {
+            <div class="route-info-panel__thumbs">
+              @for (image of images(); track image.name) {
+                <button
+                  type="button"
+                  class="route-info-panel__thumb"
+                  [class.route-info-panel__thumb--video]="image.kind === 'video'"
+                  [class.route-info-panel__thumb--raw]="image.kind === 'raw'"
+                  (click)="openLightbox(image)"
+                  [attr.aria-label]="'Öffnen: ' + image.name + (image.note ? ': ' + image.note : '')"
+                  [attr.title]="image.note || null"
+                >
+                  <span class="route-info-panel__thumb-frame">
+                    @if (image.kind === 'video') {
+                      <video [src]="image.url" muted preload="metadata" playsinline></video>
+                      <span class="route-info-panel__thumb-badge">MP4</span>
+                    } @else {
+                      <img [src]="image.url" [alt]="image.name" loading="lazy" />
+                      @if (image.kind === 'raw') {
+                        <span class="route-info-panel__thumb-badge">RW2</span>
+                      }
+                    }
+                    @if (image.note) {
+                      <span class="route-info-panel__thumb-note" aria-hidden="true">{{
+                        image.note
+                      }}</span>
+                    }
+                  </span>
+                </button>
+              }
+            </div>
+          }
+        </section>
+      }
+    </div>
+  </div>
+
+  @if (lightboxUrl(); as url) {
+    <div
+      class="route-info-panel__lightbox"
+      role="dialog"
+      aria-modal="true"
+      [attr.aria-label]="lightboxName() ?? 'Medienvorschau'"
+      (click)="closeLightbox()"
+    >
+      <button
+        type="button"
+        class="route-info-panel__lightbox-close"
+        aria-label="Medienvorschau schliessen"
+        (click)="closeLightbox()"
+      >
+        ×
+      </button>
+      <div class="route-info-panel__lightbox-body" (click)="$event.stopPropagation()">
+        @if (lightboxKind() === 'video') {
+          <video
+            class="route-info-panel__lightbox-video"
+            [src]="url"
+            controls
+            autoplay
+            playsinline
+          ></video>
+        } @else {
+          <img
+            class="route-info-panel__lightbox-image"
+            [src]="url"
+            [alt]="lightboxName() ?? 'Bild der Tour'"
+          />
+        }
+        @if (lightboxKind() === 'raw' && lightboxDownloadUrl(); as downloadUrl) {
+          <a
+            class="route-info-panel__lightbox-download"
+            [href]="downloadUrl"
+            [attr.download]="lightboxName()"
+          >
+            {{ lightboxName() }} herunterladen
+          </a>
+        }
+        <div class="route-info-panel__note">
+          <label class="route-info-panel__sr-only" for="route-image-note">
+            Notiz zu {{ lightboxName() }}
+          </label>
+          <textarea
+            id="route-image-note"
+            class="route-info-panel__note-input"
+            rows="2"
+            [maxLength]="noteMaxChars"
+            [value]="noteDraft()"
+            (input)="onNoteInput($event)"
+            (keydown)="onNoteKeydown($event)"
+            (blur)="commitNote()"
+            placeholder="Kurze Notiz hinzufügen …"
+            aria-describedby="route-image-note-status"
+          ></textarea>
+          <p id="route-image-note-status" class="route-info-panel__note-status" aria-live="polite">
+            @switch (noteSaveState()) {
+              @case ('saving') {
+                <span>Speichert …</span>
+              }
+              @case ('saved') {
+                <span>Gespeichert</span>
+              }
+              @case ('error') {
+                <span class="route-info-panel__note-error">{{ noteError() }}</span>
+              }
+            }
+            <span class="route-info-panel__note-count">
+              {{ noteDraft().length }} / {{ noteMaxChars }} · Speichert beim Schliessen · Ctrl+Enter
+            </span>
+          </p>
+        </div>
+      </div>
+    </div>
+  }
+</section>

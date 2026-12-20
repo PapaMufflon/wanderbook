@@ -1,0 +1,107 @@
+:host {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  outline: none;
+  touch-action: none;
+  user-select: none;
+}
+
+:host(.splitter--row) {
+  height: 6px;
+  margin: -3px 0;
+  cursor: row-resize;
+}
+
+:host(.splitter--column) {
+  width: 6px;
+  margin: 0 -3px;
+  cursor: col-resize;
+}
+
+.splitter__line {
+  display: block;
+  background: #d8e0e6;
+  transition: background-color 0.12s ease;
+}
+
+:host(.splitter--row) .splitter__line {
+  width: 100%;
+  height: 1px;
+}
+
+:host(.splitter--column) .splitter__line {
+  width: 1px;
+  height: 100%;
+}
+
+:host(:hover) .splitter__line,
+:host(:focus-visible) .splitter__line,
+:host(.splitter--dragging) .splitter__line {
+  background: #2563eb;
+}
+
+:host(.splitter--row:hover) .splitter__line,
+:host(.splitter--row:focus-visible) .splitter__line,
+:host(.splitter--row.splitter--dragging) .splitter__line {
+  height: 2px;
+}
+
+:host(.splitter--column:hover) .splitter__line,
+:host(.splitter--column:focus-visible) .splitter__line,
+:host(.splitter--column.splitter--dragging) .splitter__line {
+  width: 2px;
+}
+
+// A restore button projected onto the line; the parent places it.
+:host ::ng-deep .splitter-restore {
+  position: absolute;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.15rem 0.55rem;
+  border: 1px solid #c5d0d8;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(15 23 28 / 12%);
+  font: inherit;
+  font-size: 0.75rem;
+  line-height: 1.3;
+  color: #3d5160;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+:host ::ng-deep .splitter-restore:hover,
+:host ::ng-deep .splitter-restore:focus-visible {
+  border-color: #93c5fd;
+  color: #2563eb;
+  outline: none;
+}
+
+// Where the button sits: below / above a row divider (centred), or right / left of a column one.
+:host ::ng-deep .splitter-restore--below {
+  top: 0.35rem;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+:host ::ng-deep .splitter-restore--above {
+  bottom: 0.35rem;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+:host ::ng-deep .splitter-restore--end {
+  top: 0.25rem;
+  left: 0.35rem;
+}
+
+:host ::ng-deep .splitter-restore--start {
+  top: 0.25rem;
+  right: 0.35rem;
+}

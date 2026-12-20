@@ -1,0 +1,787 @@
+:host {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.hut-map-layout {
+  display: flex;
+  width: 100%;
+  height: 100%;
+}
+
+// Map tools (status, legend, huts toggle, background research, planner): a panel on the map.
+.map-tools {
+  position: absolute;
+  top: 0.75rem;
+  right: 0.75rem;
+  z-index: 950;
+  display: flex;
+  flex-direction: column;
+  width: 17rem;
+  max-width: calc(100% - 4.5rem);
+  max-height: calc(100% - 1.5rem);
+  overflow: auto;
+  border: 1px solid #d8e0e6;
+  border-radius: 0.35rem;
+  background: rgb(244 247 249 / 96%);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 15%);
+}
+
+// The small square map of the route details has no room for the panel.
+.map-tools--detail {
+  display: none;
+}
+
+.map-tools__toggle {
+  padding: 0.45rem 0.75rem;
+  border: none;
+  background: transparent;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #1a2b36;
+  text-align: left;
+  cursor: pointer;
+}
+
+.map-tools__body--hidden {
+  display: none;
+}
+
+.hut-sidebar__header {
+  padding: 0 0.75rem 0.75rem;
+}
+
+.hut-sidebar__status {
+  margin: 0.25rem 0 0;
+  font-size: 0.8125rem;
+  color: #5c6f7d;
+}
+
+.hut-sidebar__status--error {
+  color: #a12828;
+}
+
+.hut-sidebar__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hut-sidebar__legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.75rem;
+  color: #3d5160;
+}
+
+.hut-sidebar__legend-swatch {
+  display: inline-block;
+  width: 0.85rem;
+  height: 0.2rem;
+  border-radius: 1px;
+}
+
+.hut-sidebar__hint {
+  margin: 0.35rem 0 0;
+  font-size: 0.6875rem;
+  color: #7a8b97;
+}
+
+.hut-sidebar__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0.55rem 0 0;
+  font-size: 0.75rem;
+  color: #3d5160;
+  cursor: pointer;
+  user-select: none;
+}
+
+.hut-sidebar__toggle-input {
+  margin: 0;
+  accent-color: #3d9fd9;
+  cursor: pointer;
+}
+
+.planner-toolbar {
+  padding: 0.75rem;
+  border-top: 1px solid #d8e0e6;
+  background: #e8f4fb;
+}
+
+.planner-toolbar__title {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #1a2b36;
+}
+
+.planner-toolbar__status {
+  margin: 0.35rem 0 0;
+  font-size: 0.75rem;
+  color: #3d5160;
+}
+
+.planner-toolbar__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.6rem;
+}
+
+.planner-toolbar__link-mode {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.6rem;
+}
+
+.planner-toolbar__btn {
+  padding: 0.35rem 0.55rem;
+  border: 1px solid #c5d3dc;
+  border-radius: 0.25rem;
+  background: #fff;
+  font-size: 0.75rem;
+  color: #1a2b36;
+  cursor: pointer;
+}
+
+.planner-toolbar__btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.planner-toolbar__btn--primary {
+  border-color: #3d9fd9;
+  background: #3d9fd9;
+  color: #fff;
+}
+
+.planner-toolbar__btn--active {
+  border-color: #1a2b36;
+  background: #1a2b36;
+  color: #fff;
+}
+
+.map-area {
+  --route-profile-size: 10.5rem;
+
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.map-area--route-open {
+  --route-profile-size: 16rem;
+
+  display: grid;
+  grid-template:
+    'map chart' var(--route-profile-size)
+    'split split' auto
+    'meta meta' minmax(0, 1fr)
+    / var(--route-profile-size) 1fr;
+}
+
+.map-area__split {
+  grid-area: split;
+}
+
+// Map and chart collapsed: the row is 0 tall, the map stays alive (hidden) for when it comes back.
+.map-area--top-hidden .map-stage,
+.map-area--top-hidden ::ng-deep .route-info-panel__chart-block {
+  visibility: hidden;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+}
+
+.map-area__restore {
+  position: absolute;
+  top: 0.35rem;
+  right: 0.75rem;
+  display: flex;
+  gap: 0.35rem;
+}
+
+// Restore buttons are absolutely placed by the splitter style; here they sit side by side.
+.map-area__restore ::ng-deep .splitter-restore {
+  position: static;
+}
+
+.map-area--route-open ::ng-deep .leaflet-control-attribution {
+  display: none;
+}
+
+.map-stage {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.map-area--route-open .map-stage {
+  grid-area: map;
+  flex: none;
+}
+
+.map-container {
+  width: 100%;
+  height: 100%;
+}
+
+.map-container--planning {
+  cursor: crosshair;
+}
+
+.map-container--measuring {
+  cursor: crosshair;
+}
+
+.measure-label {
+  position: absolute;
+  z-index: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 4.5rem;
+  padding: 0.3rem 0.55rem;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 28%);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.measure-label--pinned {
+  pointer-events: auto;
+}
+
+.measure-label__text {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #111827;
+  white-space: nowrap;
+}
+
+.measure-label__close {
+  position: absolute;
+  top: -0.45rem;
+  right: -0.45rem;
+  width: 1.1rem;
+  height: 1.1rem;
+  padding: 0;
+  border: 1px solid #d1d5db;
+  border-radius: 50%;
+  background: #fff;
+  font-size: 0.85rem;
+  line-height: 1;
+  color: #374151;
+  cursor: pointer;
+}
+
+.map-context-menu {
+  position: absolute;
+  z-index: 950;
+  min-width: 9rem;
+  padding: 0.25rem 0;
+  border-radius: 0.35rem;
+  background: #fff;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 22%);
+  transform: translate(0.35rem, 0.35rem);
+}
+
+.map-context-menu__item {
+  display: block;
+  width: 100%;
+  padding: 0.5rem 0.85rem;
+  border: none;
+  background: transparent;
+  text-align: left;
+  font-size: 0.8125rem;
+  color: #1a2b36;
+  cursor: pointer;
+}
+
+.map-context-menu__item:hover:not(:disabled) {
+  background: #e8eef2;
+}
+
+.map-context-menu__item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.map-context-menu__item--danger {
+  color: #a12828;
+}
+
+.map-context-menu__item--danger:hover:not(:disabled) {
+  background: #fde8e8;
+}
+
+.map-notice {
+  position: absolute;
+  top: 0.75rem;
+  left: 50%;
+  z-index: 960;
+  max-width: min(22rem, calc(100% - 2rem));
+  padding: 0.55rem 0.85rem;
+  border-radius: 0.35rem;
+  background: rgb(255 255 255 / 95%);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 18%);
+  font-size: 0.8125rem;
+  color: #1a2b36;
+  transform: translateX(-50%);
+}
+
+.route-fab {
+  position: absolute;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 1000;
+  padding: 0.75rem 1rem;
+  border: none;
+  border-radius: 999px;
+  background: #1a2b36;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 25%);
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #fff;
+  cursor: pointer;
+}
+
+.route-fab:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.name-dialog-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgb(0 0 0 / 35%);
+}
+
+.name-dialog {
+  width: min(20rem, calc(100% - 2rem));
+  padding: 1rem;
+  border-radius: 0.35rem;
+  background: #fff;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 20%);
+}
+
+.name-dialog__title {
+  margin: 0;
+  font-size: 1rem;
+  color: #1a2b36;
+}
+
+.name-dialog__label {
+  display: block;
+  margin-top: 0.75rem;
+  font-size: 0.8125rem;
+  color: #3d5160;
+}
+
+.name-dialog__input {
+  width: 100%;
+  margin-top: 0.25rem;
+  padding: 0.45rem 0.55rem;
+  border: 1px solid #c5d3dc;
+  border-radius: 0.25rem;
+  font-size: 0.875rem;
+  box-sizing: border-box;
+}
+
+.name-dialog__actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.85rem;
+}
+
+.name-dialog__btn {
+  padding: 0.45rem 0.75rem;
+  border: 1px solid #c5d3dc;
+  border-radius: 0.25rem;
+  background: #fff;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.name-dialog__btn--primary {
+  border-color: #3d9fd9;
+  background: #3d9fd9;
+  color: #fff;
+}
+
+:host ::ng-deep .hut-marker-icon {
+  background: transparent;
+  border: none;
+}
+
+:host ::ng-deep .hut-marker-icon svg {
+  display: block;
+  filter: drop-shadow(0 2px 3px rgb(0 0 0 / 35%));
+}
+
+/* Stats label under researched huts: only shown from HUT_STATS_MIN_ZOOM. */
+:host ::ng-deep .hut-marker-icon--researched {
+  overflow: visible;
+}
+
+/* Huts without sleeping places fade back. Leaflet sets an inline opacity on the icon element
+   itself, so fade its children instead. */
+:host ::ng-deep .hut-marker-icon--no-beds > * {
+  opacity: 0.4;
+  transition: opacity 0.15s;
+}
+
+:host ::ng-deep .hut-marker-icon--no-beds:hover > * {
+  opacity: 1;
+}
+
+/* Research found no bed count: half faded, between huts with beds and huts without. */
+:host ::ng-deep .hut-marker-icon--unknown-beds > * {
+  opacity: 0.7;
+  transition: opacity 0.15s;
+}
+
+:host ::ng-deep .hut-marker-icon--unknown-beds:hover > * {
+  opacity: 1;
+}
+
+:host ::ng-deep .hut-stats {
+  position: absolute;
+  top: 36px;
+  left: 50%;
+  display: none;
+  gap: 0.35rem;
+  padding: 1px 5px;
+  border: 1px solid rgb(26 43 54 / 25%);
+  border-radius: 8px;
+  background: rgb(255 255 255 / 92%);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 25%);
+  color: #1a2b36;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+:host ::ng-deep .hut-stats-visible .hut-stats {
+  display: flex;
+}
+
+:host ::ng-deep .hut-stats__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+:host ::ng-deep .hut-stats__item svg {
+  display: block;
+  filter: none;
+}
+
+:host ::ng-deep .hut-research {
+  margin-top: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid #e1e7ec;
+  font-size: 0.8125rem;
+}
+
+:host ::ng-deep .hut-research__facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.2rem 0.6rem;
+  margin: 0 0 0.4rem;
+}
+
+:host ::ng-deep .hut-research__facts dt {
+  color: #5c6f7d;
+}
+
+:host ::ng-deep .hut-research__facts dd {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0;
+  color: #1a2b36;
+}
+
+:host ::ng-deep .hut-research__bar {
+  position: relative;
+  display: inline-block;
+  width: 5rem;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: #e1e7ec;
+}
+
+:host ::ng-deep .hut-research__bar > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: linear-gradient(90deg, #f59f00, #d9480f);
+}
+
+:host ::ng-deep .hut-research__stars {
+  --star-pct: calc(var(--rating) / 5 * 100%);
+  display: inline-block;
+  font-size: 0.875rem;
+  letter-spacing: 1px;
+  line-height: 1;
+  background: linear-gradient(90deg, #e0a800 var(--star-pct), #cfd8de var(--star-pct));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+:host ::ng-deep .hut-research__stars::before {
+  content: '★★★★★';
+}
+
+:host ::ng-deep .hut-research__muted {
+  color: #7a8c99;
+  font-size: 0.75rem;
+}
+
+:host ::ng-deep .hut-research__summary {
+  margin: 0.4rem 0;
+  color: #3d5160;
+}
+
+:host ::ng-deep .hut-research__details {
+  margin: 0.3rem 0;
+  color: #3d5160;
+  font-size: 0.75rem;
+}
+
+:host ::ng-deep .hut-research__details summary {
+  cursor: pointer;
+  color: #5c6f7d;
+}
+
+:host ::ng-deep .hut-research__details p {
+  margin: 0.3rem 0;
+}
+
+:host ::ng-deep .hut-research__details ul {
+  margin: 0.3rem 0;
+  padding-left: 1.1rem;
+}
+
+:host ::ng-deep .hut-research__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 0.4rem;
+}
+
+:host ::ng-deep .hut-research__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.3rem;
+}
+
+:host ::ng-deep .hut-research__faded {
+  margin-bottom: 0.4rem;
+  font-style: italic;
+}
+
+:host ::ng-deep .hut-research__footer .hut-research__actions {
+  margin-top: 0;
+  justify-content: flex-end;
+}
+
+:host ::ng-deep .hut-research__button {
+  padding: 0.25rem 0.6rem;
+  border: 1px solid #3d9fd9;
+  border-radius: 4px;
+  background: #fff;
+  color: #1f7bb5;
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+:host ::ng-deep .hut-research__button:hover {
+  background: #3d9fd9;
+  color: #fff;
+}
+
+:host ::ng-deep .hut-popup__overnight {
+  margin-top: 0.5rem;
+}
+
+:host ::ng-deep .hut-popup__overnight .hut-research__button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+:host ::ng-deep .hut-research__status {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: #5c6f7d;
+}
+
+:host ::ng-deep .hut-research__spinner {
+  width: 12px;
+  height: 12px;
+  border: 2px solid #cfd8de;
+  border-top-color: #3d9fd9;
+  border-radius: 50%;
+  animation: hut-research-spin 0.8s linear infinite;
+}
+
+@keyframes hut-research-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+:host ::ng-deep .hut-research__error {
+  margin-top: 0.3rem;
+  color: #c92a2a;
+}
+
+:host ::ng-deep .hut-popup {
+  min-width: 8rem;
+  font-size: 0.875rem;
+  line-height: 1.35;
+}
+
+:host ::ng-deep .hut-popup__name {
+  display: block;
+  color: #1a2b36;
+}
+
+:host ::ng-deep .hut-popup__type {
+  margin-top: 0.15rem;
+  color: #5c6f7d;
+  font-size: 0.8125rem;
+}
+
+:host ::ng-deep .hut-popup__meta {
+  margin-top: 0.1rem;
+  color: #3d5160;
+  font-size: 0.8125rem;
+}
+
+:host ::ng-deep .route-waypoint-label {
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  color: #fff;
+}
+
+:host ::ng-deep .route-waypoint-label::before {
+  display: none;
+}
+
+:host ::ng-deep .route-waypoint-marker {
+  background: transparent;
+  border: none;
+  cursor: grab;
+}
+
+:host ::ng-deep .route-waypoint-marker:active {
+  cursor: grabbing;
+}
+
+:host ::ng-deep .route-waypoint-marker__circle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 2px solid #ffffff;
+  border-radius: 50%;
+  background: #0ea5e9;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  color: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 25%);
+}
+
+/* Overnight stop: end of a hiking day. */
+:host ::ng-deep .route-waypoint-marker {
+  position: relative;
+}
+
+:host ::ng-deep .route-waypoint-marker--overnight .route-waypoint-marker__circle {
+  background: #3b3f8f;
+}
+
+:host ::ng-deep .route-waypoint-marker__night {
+  position: absolute;
+  top: -7px;
+  right: -8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid #ffffff;
+  border-radius: 50%;
+  background: #f5c542;
+  color: #3b3f8f;
+  line-height: 0;
+  pointer-events: none;
+}
+
+:host ::ng-deep .route-overnight-marker {
+  background: transparent;
+  border: none;
+}
+
+:host ::ng-deep .route-overnight-marker__circle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 2px solid #ffffff;
+  border-radius: 50%;
+  background: #3b3f8f;
+  color: #f5c542;
+  line-height: 0;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 25%);
+}
+
+/* Direction of travel along a saved route. */
+:host ::ng-deep .route-direction-arrow {
+  background: transparent;
+  border: none;
+  pointer-events: none;
+}
+
+:host ::ng-deep .route-direction-arrow__icon {
+  display: block;
+  width: 16px;
+  height: 16px;
+  line-height: 0;
+}
