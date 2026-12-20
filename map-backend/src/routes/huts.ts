@@ -2,8 +2,15 @@ import { Hono } from 'hono';
 import { getDb } from '../db.js';
 import type { HutGeoJsonProperties } from '../types.js';
 import { bboxQueryError, parseBbox } from '../utils.js';
+import { hutResearchProgress } from '../hut-research-worker.js';
+import { hutResearchApp, loadAllHutResearch } from './hut-research.js';
 
 export const hutsApp = new Hono();
+
+/** How far the background hut research has got (see hut-research-worker.ts). */
+hutsApp.get('/research-progress', (c) => c.json(hutResearchProgress(getDb())));
+
+hutsApp.route('/', hutResearchApp);
 
 hutsApp.get('/', (c) => {
   const bbox = parseBbox(c.req.query('bbox'));
@@ -28,8 +35,13 @@ hutsApp.get('/', (c) => {
     props: string;
   }>;
 
+  const research = loadAllHutResearch();
   const features = rows.map((row) => {
     const properties = JSON.parse(row.props) as HutGeoJsonProperties;
+    const found = research.get(properties.osmId);
+    if (found) {
+      properties.research = found;
+    }
     return {
       type: 'Feature' as const,
       geometry: {

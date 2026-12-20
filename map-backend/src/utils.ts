@@ -1,5 +1,5 @@
 import type { Context } from 'hono';
-import type { BBox, RouteMarks, SavedRoute } from './types.js';
+import type { BBox, ResearchItem, RouteMarks, SavedRoute } from './types.js';
 
 export function parseBbox(raw: string | undefined): BBox | null {
   if (!raw) {
@@ -27,6 +27,57 @@ const LEGACY_ROUTE_STATUSES = new Set(['hike', 'photos', 'text', 'done']);
 const WAYPOINT_LINKS = new Set(['hike', 'transit']);
 /** Sanity cap; the UI targets 5000 chars but never truncates. */
 export const ARTICLE_MAX_CHARS = 50000;
+/** Per-image notes are meant to be short captions. */
+export const IMAGE_NOTE_MAX_CHARS = 500;
+
+/** Keep in sync with RESEARCH_* in map/src/app/models/route.model.ts. */
+export const RESEARCH_MAX_CHARS = 50000;
+export const RESEARCH_MAX_DEPTH = 12;
+export const RESEARCH_MAX_ITEMS = 2000;
+
+/**
+ * A clean copy of a research outline (only known fields, `children` always set),
+ * or null when it is malformed or over the limits.
+ */
+export function normalizeResearch(value: unknown): ResearchItem[] | null {
+  let items = 0;
+  let chars = 0;
+  const ids = new Set<string>();
+
+  const walk = (list: unknown, depth: number): ResearchItem[] | null => {
+    if (!Array.isArray(list) || depth > RESEARCH_MAX_DEPTH) {
+      return null;
+    }
+    const result: ResearchItem[] = [];
+    for (const entry of list) {
+      if (!entry || typeof entry !== 'object') {
+        return null;
+      }
+      const raw = entry as Record<string, unknown>;
+      if (typeof raw.id !== 'string' || raw.id === '' || ids.has(raw.id) || typeof raw.text !== 'string') {
+        return null;
+      }
+      ids.add(raw.id);
+      items++;
+      chars += raw.text.length;
+      if (items > RESEARCH_MAX_ITEMS || chars > RESEARCH_MAX_CHARS) {
+        return null;
+      }
+      const children = walk(raw.children ?? [], depth + 1);
+      if (!children) {
+        return null;
+      }
+      const item: ResearchItem = { id: raw.id, text: raw.text, children };
+      if (raw.collapsed === true) {
+        item.collapsed = true;
+      }
+      result.push(item);
+    }
+    return result;
+  };
+
+  return walk(value, 1);
+}
 
 function emptyRouteMarks(): RouteMarks {
   return { hike: false, photo: false, text: false };
@@ -113,6 +164,27 @@ export function isValidSavedRoute(value: unknown): value is SavedRoute {
     }
   }
 
+  if (route.research !== undefined) {
+    const research = normalizeResearch(route.research);
+    if (!research) {
+      return false;
+    }
+    if (research.length === 0) {
+      delete route.research;
+    } else {
+      route.research = research;
+    }
+  }
+
+  if (route.aiGenerated !== undefined) {
+    if (typeof route.aiGenerated !== 'boolean') {
+      return false;
+    }
+    if (!route.aiGenerated) {
+      delete route.aiGenerated;
+    }
+  }
+
   route.marks = normalizeRouteMarks(route);
   delete route.status;
 
@@ -126,6 +198,12 @@ export function isValidSavedRoute(value: unknown): value is SavedRoute {
     }
     if (point.link === 'hike') {
       delete point.link;
+    }
+    if (point.overnight !== undefined && typeof point.overnight !== 'boolean') {
+      return false;
+    }
+    if (point.overnight === false) {
+      delete point.overnight;
     }
   }
 
