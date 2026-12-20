@@ -45,6 +45,7 @@ Thumbs.db
 # Overpass tile cache (fetch-trails)
 scripts/.cache/
 
-# Fetched OSM data (fetch-huts, fetch-trails); trails.geojson is ~1 GB
+# Fetched OSM data (fetch-trails, fetch-roads); too large for GitHub (100 MB limit)
 data/trails.geojson
+data/roads.geojson
 data/*.tmp
