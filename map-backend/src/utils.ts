@@ -27,6 +27,8 @@ const LEGACY_ROUTE_STATUSES = new Set(['hike', 'photos', 'text', 'done']);
 const WAYPOINT_LINKS = new Set(['hike', 'transit']);
 /** Sanity cap; the UI targets 5000 chars but never truncates. */
 export const ARTICLE_MAX_CHARS = 50000;
+/** Keep in sync with REGION_MAX_CHARS in map/src/app/models/route.model.ts. */
+export const REGION_MAX_CHARS = 100;
 /** Per-image notes are meant to be short captions. */
 export const IMAGE_NOTE_MAX_CHARS = 500;
 
@@ -182,6 +184,21 @@ export function isValidSavedRoute(value: unknown): value is SavedRoute {
     }
     if (!route.aiGenerated) {
       delete route.aiGenerated;
+    }
+  }
+
+  if (route.region !== undefined) {
+    if (typeof route.region !== 'string') {
+      return false;
+    }
+    const region = route.region.trim();
+    if (region.length > REGION_MAX_CHARS) {
+      return false;
+    }
+    if (region) {
+      route.region = region;
+    } else {
+      delete route.region;
     }
   }
 

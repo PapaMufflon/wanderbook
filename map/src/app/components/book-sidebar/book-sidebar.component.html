@@ -76,6 +76,36 @@
             <ul class="toc-section__list" role="group">
               @for (entry of section.entries; track entry.key) {
                 @let line = dropLine(entry);
+                @if (entry.regionHeading !== null) {
+                  <li
+                    class="toc-region"
+                    role="presentation"
+                    (dragover)="onRegionDragOver($event, entry)"
+                    (drop)="onDrop($event)"
+                  >
+                    @if (renamingRegionKey() === entry.key) {
+                      <input
+                        class="toc-region__rename"
+                        type="text"
+                        [value]="entry.region ?? ''"
+                        placeholder="Name der Region"
+                        [attr.aria-label]="'Neuer Name für die Region ' + entry.regionHeading"
+                        [attr.maxlength]="regionMaxChars"
+                        [attr.list]="regionListId"
+                        (keydown)="onRegionRenameKeydown($event, entry)"
+                        (blur)="commitRegionRename(entry, $any($event.target).value)"
+                      />
+                    } @else {
+                      <span
+                        class="toc-region__title"
+                        [class.toc-region__title--none]="entry.region === null"
+                        title="Doppelklick zum Umbenennen"
+                        (dblclick)="startRegionRename(entry)"
+                        >{{ entry.regionHeading }}</span
+                      >
+                    }
+                  </li>
+                }
                 <li
                   class="toc-row"
                   role="treeitem"
@@ -111,7 +141,20 @@
                   @if (entry.number != null) {
                     <span class="toc-row__number" aria-hidden="true">{{ entry.number }}</span>
                   }
-                  @if (renamingKey() === entry.key) {
+                  @if (renamingKey() === entry.key && renamingField() === 'region') {
+                    <input
+                      class="toc-row__rename"
+                      type="text"
+                      [value]="entry.region ?? ''"
+                      placeholder="Region (leer: keine)"
+                      [attr.aria-label]="'Region für ' + entry.title"
+                      [attr.maxlength]="regionMaxChars"
+                      [attr.list]="regionListId"
+                      (click)="$event.stopPropagation()"
+                      (keydown)="onRenameKeydown($event, entry)"
+                      (blur)="commitRename(entry, $any($event.target).value)"
+                    />
+                  } @else if (renamingKey() === entry.key) {
                     <input
                       class="toc-row__rename"
                       type="text"
@@ -188,6 +231,12 @@
     }
   </div>
 
+  <datalist [id]="regionListId">
+    @for (name of regionNames(); track name) {
+      <option [value]="name"></option>
+    }
+  </datalist>
+
   @if (menu(); as m) {
     <div
       class="toc-menu"
@@ -224,6 +273,9 @@
           {{ m.entry.section === 'front' ? 'In den Anhang' : 'In den Vorspann' }}
         </button>
       } @else {
+        <button type="button" class="toc-menu__item" role="menuitem" (click)="menuRegion()">
+          Region ändern
+        </button>
         <button type="button" class="toc-menu__item" role="menuitem" (click)="menuEditRoute()">
           Route bearbeiten
         </button>

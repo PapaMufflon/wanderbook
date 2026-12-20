@@ -162,19 +162,42 @@ export class BookActionsService {
     }
   }
 
-  /** Moves a tour to `index` among the other tours. */
-  moveTour(id: string, index: number): void {
+  /**
+   * Moves a tour to `index` among the other tours. With `region` (null: none) it also goes
+   * under that region heading, e.g. the one of the tour it was dropped next to.
+   */
+  moveTour(id: string, index: number, region?: string | null): void {
     const ids = this.savedRoutes.routes().map((route) => route.id);
     const from = ids.indexOf(id);
     if (from < 0) {
       return;
     }
     const next = moveItem(ids, from, index);
-    if (next.every((entry, i) => entry === ids[i])) {
+    if (!next.every((entry, i) => entry === ids[i])) {
+      this.savedRoutes.setOrder(next).catch((err: unknown) =>
+        this.toast.show(message(err, 'Reihenfolge nicht gespeichert')),
+      );
+    }
+    if (region !== undefined) {
+      this.setTourRegion(id, region);
+    }
+  }
+
+  /** Puts one tour under a region heading; null or blank: under none. */
+  setTourRegion(id: string, region: string | null): void {
+    this.savedRoutes.setRegion([id], region).catch((err: unknown) =>
+      this.toast.show(message(err, 'Region nicht gespeichert')),
+    );
+  }
+
+  /** Gives every tour of `ids` (the tours under one heading) the region `name`. */
+  renameRegion(ids: readonly string[], name: string): void {
+    const trimmed = name.trim();
+    if (!trimmed) {
       return;
     }
-    this.savedRoutes.setOrder(next).catch((err: unknown) =>
-      this.toast.show(message(err, 'Reihenfolge nicht gespeichert')),
+    this.savedRoutes.setRegion(ids, trimmed).catch((err: unknown) =>
+      this.toast.show(message(err, 'Region nicht gespeichert')),
     );
   }
 
@@ -200,10 +223,19 @@ export class BookActionsService {
     );
   }
 
-  /** One place up (-1) or down (+1) within its section. */
+  /**
+   * One place up (-1) or down (+1) within its section. A tour at the edge of its region first
+   * crosses the heading: it joins the neighbouring region and keeps its place.
+   */
   step(kind: 'tour' | 'chapter', id: string, delta: -1 | 1): void {
     if (kind === 'tour') {
-      const index = this.savedRoutes.routes().findIndex((route) => route.id === id);
+      const routes = this.savedRoutes.routes();
+      const index = routes.findIndex((route) => route.id === id);
+      const neighbour = routes[index + delta];
+      if (index >= 0 && neighbour && (neighbour.region ?? null) !== (routes[index].region ?? null)) {
+        this.setTourRegion(id, neighbour.region ?? null);
+        return;
+      }
       this.moveTour(id, index + delta);
       return;
     }

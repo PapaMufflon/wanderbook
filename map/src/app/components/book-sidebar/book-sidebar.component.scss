@@ -127,6 +127,41 @@
   list-style: none;
 }
 
+.toc-region {
+  display: flex;
+  align-items: center;
+  min-height: 1.75rem;
+  padding: 0.6rem 0.5rem 0.15rem 1.6rem;
+}
+
+.toc-region__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 0.75rem;
+  font-weight: 600;
+  font-style: italic;
+  color: #3d5160;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border-bottom: 1px solid #d8e0e6;
+  cursor: default;
+}
+
+.toc-region__title--none {
+  color: #8a9aa6;
+}
+
+.toc-region__rename {
+  flex: 1;
+  min-width: 0;
+  padding: 0.1rem 0.3rem;
+  border: 1px solid #3d9fd9;
+  border-radius: 0.2rem;
+  font: inherit;
+  font-size: 0.75rem;
+}
+
 .toc-row {
   position: relative;
   display: flex;

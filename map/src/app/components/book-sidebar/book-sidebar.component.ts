@@ -11,6 +11,7 @@ import {
   untracked,
 } from '@angular/core';
 import { ChapterSection, FRONT_SUGGESTIONS } from '../../models/chapter.model';
+import { REGION_MAX_CHARS } from '../../models/route.model';
 import { BookActionsService } from '../../services/book-actions.service';
 import {
   BookNavigationService,
@@ -41,6 +42,10 @@ export interface TocEntry {
   status: EntryStatus;
   aiGenerated: boolean;
   difficulty: string | null;
+  /** Tours only: the region heading they are listed under; null: none. */
+  region: string | null;
+  /** Set on the first tour of a region: the heading shown above it. */
+  regionHeading: string | null;
 }
 
 interface TocSection {
@@ -70,8 +75,11 @@ const SECTION_LABELS: Record<BookSectionKey, string> = {
   back: 'Anhang',
 };
 
+/** Heading over tours without a region, shown once other tours have one. */
+const NO_REGION_LABEL = 'Ohne Region';
+
 const MENU_WIDTH = 200;
-const MENU_HEIGHT = 230;
+const MENU_HEIGHT = 262;
 
 /** The book's table of contents in print order: front section, tours, back section. */
 @Component({
@@ -91,6 +99,8 @@ export class BookSidebarComponent {
   protected readonly statusLabel = entryStatusLabel;
   protected readonly statusSymbol = entryStatusSymbol;
   protected readonly formatCount = formatCount;
+  protected readonly regionMaxChars = REGION_MAX_CHARS;
+  protected readonly regionListId = 'toc-region-names';
 
   protected readonly sections = computed<TocSection[]>(() => {
     const chapterEntry = (section: ChapterSection) =>
@@ -111,10 +121,16 @@ export class BookSidebarComponent {
             status: entryStatus(text, chapter.done),
             aiGenerated: false,
             difficulty: null,
+            region: null,
+            regionHeading: null,
           };
         });
-    const tours = this.savedRoutes.routes().map((route, index): TocEntry => {
+    const routes = this.savedRoutes.routes();
+    const headings = routes.some((route) => route.region);
+    const tours = routes.map((route, index): TocEntry => {
       const key = entryKey('tour', route.id);
+      const region = route.region ?? null;
+      const startsRegion = headings && (index === 0 || (routes[index - 1].region ?? null) !== region);
       const text = this.navigation.liveText(key, route.article);
       return {
         kind: 'tour',
@@ -127,6 +143,8 @@ export class BookSidebarComponent {
         status: entryStatus(text, route.marks.text),
         aiGenerated: route.aiGenerated === true,
         difficulty: this.difficulty().get(route.id) ?? null,
+        region,
+        regionHeading: startsRegion ? (region ?? NO_REGION_LABEL) : null,
       };
     });
     return [
@@ -146,8 +164,17 @@ export class BookSidebarComponent {
     () => this.savedRoutes.routes().filter((route) => route.marks.text).length,
   );
 
+  /** The regions in use, offered while typing one. */
+  protected readonly regionNames = computed(() => [
+    ...new Set(this.savedRoutes.routes().flatMap((route) => (route.region ? [route.region] : []))),
+  ]);
+
   protected readonly menu = signal<ContextMenu | null>(null);
   protected readonly renamingKey = signal<string | null>(null);
+  /** What the inline input in the row being renamed edits. */
+  protected readonly renamingField = signal<'title' | 'region'>('title');
+  /** Key of the first tour under the region heading being renamed. */
+  protected readonly renamingRegionKey = signal<string | null>(null);
   protected readonly dragging = signal<TocEntry | null>(null);
   protected readonly drop = signal<DropTarget | null>(null);
   /** Roving tabindex: the one tree item reachable with Tab. */
@@ -252,7 +279,8 @@ export class BookSidebarComponent {
   protected rowLabel(entry: TocEntry): string {
     const number = entry.number != null ? `Tour ${entry.number}: ` : '';
     const chars = entry.chars > 0 ? `${formatCount(entry.chars)} Zeichen` : 'kein Text';
-    return `${number}${entry.title}, ${entryStatusLabel(entry.status)}, ${chars}`;
+    const region = entry.region ? `, Region ${entry.region}` : '';
+    return `${number}${entry.title}${region}, ${entryStatusLabel(entry.status)}, ${chars}`;
   }
 
   // --- Context menu --------------------------------------------------------------------------
@@ -287,6 +315,14 @@ export class BookSidebarComponent {
     this.closeMenu();
     if (menu) {
       this.startRename(menu.entry);
+    }
+  }
+
+  protected menuRegion(): void {
+    const menu = this.menu();
+    this.closeMenu();
+    if (menu) {
+      this.startRename(menu.entry, 'region');
     }
   }
 
@@ -353,7 +389,8 @@ export class BookSidebarComponent {
 
   // --- Rename --------------------------------------------------------------------------------
 
-  protected startRename(entry: TocEntry): void {
+  protected startRename(entry: TocEntry, field: 'title' | 'region' = 'title'): void {
+    this.renamingField.set(field);
     this.renamingKey.set(entry.key);
     afterNextRender(
       () => {
@@ -382,12 +419,73 @@ export class BookSidebarComponent {
       return;
     }
     this.renamingKey.set(null);
-    if (entry.kind === 'tour') {
+    if (this.renamingField() === 'region') {
+      if ((value.trim() || null) !== entry.region) {
+        this.actions.setTourRegion(entry.id, value);
+      }
+    } else if (entry.kind === 'tour') {
       void this.actions.renameTour(entry.id, value);
     } else {
       void this.actions.renameChapter(entry.id, value);
     }
     this.focusRowSoon(entry.key);
+  }
+
+  // --- Region headings -----------------------------------------------------------------------
+
+  /** `first`: the first tour under the heading. */
+  protected startRegionRename(first: TocEntry): void {
+    this.renamingRegionKey.set(first.key);
+    afterNextRender(
+      () => {
+        const input = this.host.nativeElement.querySelector<HTMLInputElement>('.toc-region__rename');
+        input?.focus();
+        input?.select();
+      },
+      { injector: this.injector },
+    );
+  }
+
+  protected onRegionRenameKeydown(event: KeyboardEvent, first: TocEntry): void {
+    event.stopPropagation();
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      this.commitRegionRename(first, (event.target as HTMLInputElement).value);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      this.renamingRegionKey.set(null);
+      this.focusRowSoon(first.key);
+    }
+  }
+
+  /**
+   * A named region is renamed on every tour that has it; the tours under «Ohne Region» get the
+   * name only where this heading stands.
+   */
+  protected commitRegionRename(first: TocEntry, value: string): void {
+    if (this.renamingRegionKey() !== first.key) {
+      return;
+    }
+    this.renamingRegionKey.set(null);
+    const name = value.trim();
+    if (!name || name === first.region) {
+      return;
+    }
+    const tours = this.sectionOf(first)!.entries;
+    const ids = first.region
+      ? tours.filter((entry) => entry.region === first.region).map((entry) => entry.id)
+      : this.regionGroup(tours, first).map((entry) => entry.id);
+    this.actions.renameRegion(ids, name);
+  }
+
+  /** The tours under the heading above `first`, in order. */
+  private regionGroup(tours: TocEntry[], first: TocEntry): TocEntry[] {
+    const start = tours.findIndex((entry) => entry.key === first.key);
+    const group = [first];
+    for (let i = start + 1; i < tours.length && tours[i].regionHeading === null; i++) {
+      group.push(tours[i]);
+    }
+    return group;
   }
 
   // --- Drag and drop -------------------------------------------------------------------------
@@ -430,6 +528,27 @@ export class BookSidebarComponent {
     this.setDrop({ section: entry.section, index, key: entry.key, side });
   }
 
+  /** Over a region heading: before the first tour under it, so into that region. */
+  protected onRegionDragOver(event: DragEvent, first: TocEntry): void {
+    const dragged = this.dragging();
+    if (!dragged || !this.canDropIn(dragged, first.section)) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = 'move';
+    }
+    const entries = this.sectionOf(first)!.entries;
+    const index =
+      first.key === dragged.key
+        ? entries.findIndex((candidate) => candidate.key === first.key)
+        : entries
+            .filter((candidate) => candidate.key !== dragged.key)
+            .findIndex((candidate) => candidate.key === first.key);
+    this.setDrop({ section: first.section, index, key: first.key, side: 'before' });
+  }
+
   /** Over a section head or its empty list: the end of that section. */
   protected onSectionDragOver(event: DragEvent, section: TocSection): void {
     const dragged = this.dragging();
@@ -456,7 +575,9 @@ export class BookSidebarComponent {
       return;
     }
     if (dragged.kind === 'tour') {
-      this.actions.moveTour(dragged.id, target.index);
+      // A tour dropped next to another one goes under that one's region heading.
+      const neighbour = target.key === dragged.key ? undefined : this.entryByKey(target.key ?? undefined);
+      this.actions.moveTour(dragged.id, target.index, neighbour ? neighbour.region : undefined);
     } else if (target.section !== 'tours') {
       this.actions.moveChapter(dragged.id, target.section, target.index);
     }

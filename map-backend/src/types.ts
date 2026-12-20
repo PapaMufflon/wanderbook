@@ -48,6 +48,8 @@ export interface SavedRoute {
   research?: ResearchItem[];
   /** Planned and saved by an AI assistant (the MCP save_tour tool); shown as an "AI" pill. */
   aiGenerated?: boolean;
+  /** Region heading the tour is listed under in the book (e.g. «Allgäu & Lechtal»). */
+  region?: string;
 }
 
 export interface ResearchItem {

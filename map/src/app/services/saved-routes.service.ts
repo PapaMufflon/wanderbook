@@ -4,6 +4,7 @@ import {
   ARTICLE_MAX_CHARS,
   isWaypointLink,
   normalizeRouteMarks,
+  REGION_MAX_CHARS,
   ResearchItem,
   RouteGeometry,
   SavedRoute,
@@ -165,6 +166,58 @@ export class SavedRoutesService {
           : route,
       ),
     );
+  }
+
+  /**
+   * Puts tours under a region heading (null: none): shown right away, saved after. On failure
+   * the tours that were not saved get their old region back and the promise rejects.
+   */
+  setRegion(ids: readonly string[], region: string | null): Promise<void> {
+    const wanted = new Set(ids);
+    const previous = new Map<string, string | undefined>();
+    const withRegion = (route: SavedRoute, value: string | undefined): SavedRoute => {
+      const next: SavedRoute = { ...route };
+      if (value === undefined) {
+        delete next.region;
+      } else {
+        next.region = value;
+      }
+      return next;
+    };
+    const value = region?.trim() || undefined;
+    this.routes.update((routes) =>
+      routes.map((route) => {
+        if (!wanted.has(route.id) || route.region === value) {
+          return route;
+        }
+        previous.set(route.id, route.region);
+        return withRegion(route, value);
+      }),
+    );
+    if (previous.size === 0) {
+      return Promise.resolve();
+    }
+    return this.enqueue(async () => {
+      const pending = new Set(previous.keys());
+      try {
+        for (const id of previous.keys()) {
+          const current = this.routes().find((route) => route.id === id);
+          if (current) {
+            await this.updateRoute(current);
+          }
+          pending.delete(id);
+        }
+      } catch (err) {
+        this.routes.update((routes) =>
+          routes.map((route) =>
+            pending.has(route.id) && route.region === value
+              ? withRegion(route, previous.get(route.id))
+              : route,
+          ),
+        );
+        throw err;
+      }
+    });
   }
 
   private enqueue<T>(run: () => Promise<T>): Promise<T> {
@@ -346,6 +399,18 @@ export class SavedRoutesService {
       }
       if (!route.aiGenerated) {
         delete route.aiGenerated;
+      }
+    }
+
+    if (route.region !== undefined) {
+      if (typeof route.region !== 'string' || route.region.trim().length > REGION_MAX_CHARS) {
+        return false;
+      }
+      const region = route.region.trim();
+      if (region) {
+        route.region = region;
+      } else {
+        delete route.region;
       }
     }
 

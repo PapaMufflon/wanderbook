@@ -125,6 +125,8 @@ export interface SavedRoute {
   research?: ResearchItem[];
   /** Planned and saved by an AI assistant (the MCP save_tour tool); shown as an "AI" pill. */
   aiGenerated?: boolean;
+  /** Region heading the tour is listed under in the book (e.g. «Allgäu & Lechtal»). */
+  region?: string;
 }
 
 /** The parts of a route that change when its path changes (e.g. an edit by the route assistant). */
@@ -142,6 +144,9 @@ export interface ResearchItem {
 export const RESEARCH_MAX_CHARS = 50000;
 export const RESEARCH_MAX_DEPTH = 12;
 export const RESEARCH_MAX_ITEMS = 2000;
+
+/** Keep in sync with REGION_MAX_CHARS in map-backend/src/utils.ts. */
+export const REGION_MAX_CHARS = 100;
 
 /** Soft length target for a route article (counter warns, nothing is truncated). */
 export const ARTICLE_TARGET_CHARS = 5000;
