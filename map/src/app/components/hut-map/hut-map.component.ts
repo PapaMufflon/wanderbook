@@ -767,12 +767,16 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
   }
 
   protected finishEditing(): void {
-    const route = this.planner.saveEditedRoute();
-    if (!route) {
+    const edited = this.planner.saveEditedRoute();
+    if (!edited) {
       return;
     }
-    if (this.savedRoutes.routes().find((existing) => existing.id === route.id)?.aiGenerated) {
-      route.aiGenerated = true;
+    // The planner only knows the path; keep everything else of the stored tour
+    // (article, research, aiGenerated, ...), or saving the edit would wipe it.
+    const existing = this.savedRoutes.routes().find((saved) => saved.id === edited.id);
+    const route: SavedRoute = { ...existing, ...edited };
+    if (!edited.imageFolder) {
+      delete route.imageFolder;
     }
 
     void this.savedRoutes.updateRoute(route).then(() => {
