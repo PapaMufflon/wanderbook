@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>ch.codeschmiede.wanderbook-backup</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__HOME__/wanderbook/runtime/node/bin/node</string>
+    <string>__HOME__/wanderbook/app/scripts/backup.mjs</string>
+    <string>--db</string>
+    <string>__HOME__/wanderbook/data/map.sqlite</string>
+    <string>--out</string>
+    <string>__HOME__/wanderbook/backups</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>2</integer>
+    <key>Minute</key>
+    <integer>20</integer>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>__HOME__/wanderbook/logs/backup.log</string>
+  <key>StandardErrorPath</key>
+  <string>__HOME__/wanderbook/logs/backup.log</string>
+</dict>
+</plist>

@@ -16,6 +16,7 @@ import {
   untracked,
 } from '@angular/core';
 import { API_BASE } from '../../api-base';
+import { copyText } from '../../utils/clipboard.utils';
 import { Hut } from '../../models/hut.model';
 import {
   ARTICLE_TARGET_CHARS,
@@ -419,7 +420,7 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
   protected async copyResearch(): Promise<void> {
     clearTimeout(this.researchCopyTimer);
     try {
-      await navigator.clipboard.writeText(outlineText(this.draftResearch()));
+      await copyText(outlineText(this.draftResearch()));
       this.researchCopyState.set('copied');
     } catch {
       this.researchCopyState.set('failed');

@@ -9,6 +9,7 @@ import {
   Waypoint,
   WaypointLink,
 } from '../models/route.model';
+import { newUuid } from '../utils/id.utils';
 import {
   isOvernightHut,
   overnightHutMessage,
@@ -101,7 +102,7 @@ export class RoutePlannerService {
     let first: Waypoint;
     try {
       const result = await this.routingService.route(
-        [{ id: crypto.randomUUID(), lat, lng }],
+        [{ id: newUuid(), lat, lng }],
         null,
       );
       if (result.unsnapped.length > 0) {
@@ -203,7 +204,7 @@ export class RoutePlannerService {
 
     // Placed where clicked; the routing answer moves it onto the nearest trail or road.
     const waypoint: Waypoint = {
-      id: crypto.randomUUID(),
+      id: newUuid(),
       lat,
       lng,
       ...(link === 'transit' ? { link: 'transit' as const } : {}),
@@ -400,7 +401,7 @@ export class RoutePlannerService {
     }
 
     return {
-      id: crypto.randomUUID(),
+      id: newUuid(),
       name: trimmed,
       waypoints: this.waypoints().map(serializeWaypoint),
       geometry,

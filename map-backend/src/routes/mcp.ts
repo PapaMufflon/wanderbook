@@ -48,7 +48,13 @@ import { NearIndex } from '../hut-graph/near-index.js';
  */
 
 const PORT = Number(process.env.PORT ?? 3001);
-const ALLOWED_HOSTS = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`, `[::1]:${PORT}`]);
+const ALLOWED_HOSTS = new Set([
+  `localhost:${PORT}`,
+  `127.0.0.1:${PORT}`,
+  `[::1]:${PORT}`,
+  // The server's own name on the home network, e.g. mac.fritz.box:8092
+  ...(process.env.PUBLIC_HOST ? [process.env.PUBLIC_HOST] : []),
+]);
 
 const INSTRUCTIONS = `Wanderbook's hut and trail data for the Eastern Alps (lat 45.5–48.5, lng 9.5–16.5), from OpenStreetMap.
 
@@ -623,7 +629,7 @@ function clampRegion(box: BBox, core: BBox): BBox {
 export const mcpApp = new Hono();
 
 mcpApp.all('/', async (c) => {
-  // Only local clients: a web page must not be able to drive the tools through the browser
+  // Only known hosts and no browsers: a web page must not be able to drive the tools through the browser
   // (DNS rebinding), so check the Host and refuse requests a browser marks with an Origin.
   const host = c.req.header('host') ?? '';
   if (!ALLOWED_HOSTS.has(host) || c.req.header('origin')) {

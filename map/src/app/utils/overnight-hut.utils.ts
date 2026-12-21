@@ -1,5 +1,6 @@
 import { Waypoint } from '../models/route.model';
 import { haversineKm } from './geo.utils';
+import { newUuid } from './id.utils';
 
 /** A waypoint this close to a hut is taken to be at the hut. */
 const HUT_WAYPOINT_MATCH_KM = 0.15;
@@ -77,7 +78,7 @@ export function toggleOvernightHut(
     }
   }
 
-  const hut: Waypoint = { id: crypto.randomUUID(), lat, lng, overnight: true };
+  const hut: Waypoint = { id: newUuid(), lat, lng, overnight: true };
   return {
     kind: 'inserted',
     waypoints: [...waypoints.slice(0, insertAt), hut, ...waypoints.slice(insertAt)],

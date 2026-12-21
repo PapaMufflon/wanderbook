@@ -37,9 +37,9 @@ only.
 
 ## Finding hut tours with Claude Code
 
-While the backend runs, it serves an MCP server at `http://localhost:3001/mcp`. Claude Code
+The Mac serves an MCP server at `http://mac.fritz.box:8092/mcp` (a local backend: `http://localhost:3001/mcp`). Claude Code
 picks it up from `.mcp.json` in the repository root (or add it with
-`claude mcp add --transport http wanderbook http://localhost:3001/mcp`). Its tools:
+`claude mcp add --transport http wanderbook http://mac.fritz.box:8092/mcp`). Its tools:
 
 - `search_huts`: find hut ids by name or area
 - `hut_stages`: one-day stages from a hut, with km, ascent, time and SAC grades
@@ -48,6 +48,30 @@ picks it up from `.mcp.json` in the repository root (or add it with
 
 Then ask, for example: "Find an easy 4-day hut tour, T2 at most and under 1000 m of ascent a
 day, around Sölden."
+
+## Deployment on the Mac mini
+
+`..\deploy.ps1` builds the frontend here and installs it with the backend in `~/wanderbook` on the
+Mac (http://mac.fritz.box:8092, home network only: the app has no login). `--copy-db` also replaces
+the Mac's database with this PC's.
+
+| Path on the Mac | Content |
+| --- | --- |
+| `~/wanderbook/app`, `app.prev` | current and previous version |
+| `~/wanderbook/config.env` | port, photo share, hut research on/off |
+| `~/wanderbook/data` | database and photo previews |
+| `~/wanderbook/backups` | daily backup at 02:20, 30 kept |
+| `~/wanderbook/logs` | `wanderbook.log`, `backup.log` |
+
+The backup holds the user's own data (tours, photo notes, chapters, hut research), not the map
+data, which `import-geo` loads again. To restore one, on the Mac:
+
+```bash
+launchctl bootout gui/$(id -u)/ch.codeschmiede.wanderbook
+cd ~/wanderbook/app
+../runtime/node/bin/node scripts/restore.mjs ../backups/wanderbook-<date>.sqlite
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ch.codeschmiede.wanderbook.plist
+```
 
 ## Code scaffolding
 

@@ -1,5 +1,6 @@
 import { Injectable, computed, signal } from '@angular/core';
 import { haversineKm } from '../utils/geo.utils';
+import { newUuid } from '../utils/id.utils';
 
 export interface MapPoint {
   lat: number;
@@ -64,7 +65,7 @@ export class MeasureService {
     this.pinned.update((measures) => [
       ...measures,
       {
-        id: crypto.randomUUID(),
+        id: newUuid(),
         start: current.start,
         end,
         distanceKm,

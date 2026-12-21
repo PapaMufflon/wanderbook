@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { getDb, withTransaction } from '../db.js';
+import { localMediaFolder } from '../media-folders.js';
 import {
   assertReadableFile,
   createFileBodyStream,
@@ -147,7 +148,11 @@ routesApp.get('/:id/images', async (c) => {
   }
 
   try {
-    const names = await listMediaNames(folder);
+    const localFolder = localMediaFolder(folder);
+    if (!localFolder) {
+      return c.json({ error: 'Der Bilderordner liegt nicht auf der Foto-Freigabe.' }, 400);
+    }
+    const names = await listMediaNames(localFolder);
     const notes = loadImageNotes(id);
     const images = names.map((name) => {
       const kind = mediaKindForName(name)!;
@@ -209,7 +214,8 @@ routesApp.get('/:id/images/:name', async (c) => {
     return c.json({ error: 'No image folder configured' }, 404);
   }
 
-  const filePath = resolveMediaPath(folder, name);
+  const localFolder = localMediaFolder(folder);
+  const filePath = localFolder && resolveMediaPath(localFolder, name);
   if (!filePath) {
     return c.json({ error: 'Invalid media name' }, 400);
   }

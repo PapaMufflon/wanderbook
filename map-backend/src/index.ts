@@ -1,4 +1,5 @@
 import { serve } from '@hono/node-server';
+import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { getDb } from './db.js';
@@ -42,6 +43,14 @@ app.route('/api/roads', roadsApp);
 app.route('/api/routing', routingApp);
 // MCP server for Claude Code (hut-tour tools): claude mcp add --transport http wanderbook http://localhost:3001/mcp
 app.route('/mcp', mcpApp);
+
+// Deployed, the backend also serves the built frontend; in development `ng serve` does.
+const WEB_DIR = process.env.WEB_DIR;
+if (WEB_DIR) {
+  app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));
+  app.use('*', serveStatic({ root: WEB_DIR }));
+  app.get('*', serveStatic({ root: WEB_DIR, path: 'index.html' }));
+}
 
 console.log(`map-backend listening on http://localhost:${PORT}`);
 serve({ fetch: app.fetch, port: PORT });
