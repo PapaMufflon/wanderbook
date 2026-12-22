@@ -29,6 +29,7 @@ import { countBookChars } from '../../utils/book.utils';
 import { countLines, outlineText } from '../../utils/outline.utils';
 import { ElevationService } from '../../services/elevation.service';
 import { SavedRoutesService } from '../../services/saved-routes.service';
+import { RouteHoverService } from '../../services/route-hover.service';
 import {
   ProfileSample,
   RouteElevationStats,
@@ -94,6 +95,17 @@ interface ChartPoint {
   y: number;
   distanceKm: number;
   elevation: number;
+  lat: number;
+  lng: number;
+}
+
+/** The spot under the pointer, in the profile or on the map, drawn on the profile. */
+interface ProfileHover {
+  x: number;
+  y: number;
+  label: string;
+  /** Caption anchor, so it stays inside the chart near the edges. */
+  anchor: 'start' | 'middle' | 'end';
 }
 
 interface AxisTick {
@@ -174,6 +186,7 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
   private researchOutline?: ResearchOutlineComponent;
 
   private readonly elevationService = inject(ElevationService);
+  private readonly routeHover = inject(RouteHoverService);
   private readonly navigation = inject(BookNavigationService);
   protected readonly actions = inject(BookActionsService);
 
@@ -330,6 +343,36 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
   protected readonly dayBoundaries = signal<DayBoundary[]>([]);
   protected readonly dayCaptions = signal<DayCaption[]>([]);
   protected readonly formatWalkingHours = formatWalkingHours;
+  /** Where the pointer is over the profile, in chart coordinates. */
+  private readonly pointerHover = signal<ChartPoint | null>(null);
+  /** The hovered spot: under the pointer here, or the profile point nearest the map's. */
+  protected readonly hover = computed<ProfileHover | null>(() => {
+    const shared = this.routeHover.point();
+    const points = this.chartPoints();
+    if (!shared || points.length < 2) {
+      return null;
+    }
+    const point =
+      shared.source === 'profile'
+        ? this.pointerHover()
+        : nearestChartPoint(points, shared.lat, shared.lng);
+    if (!point) {
+      return null;
+    }
+    const layout = this.chartLayout();
+    const anchor =
+      point.x < layout.padding.left + 50
+        ? 'start'
+        : point.x > layout.width - layout.padding.right - 50
+          ? 'end'
+          : 'middle';
+    return {
+      x: point.x,
+      y: point.y,
+      label: `${Math.round(point.elevation)} m · ${formatAxisDistanceKm(point.distanceKm)}`,
+      anchor,
+    };
+  });
 
   constructor() {
     effect(() => {
@@ -386,6 +429,7 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.routeHover.clear('profile');
     this.resizeObserver.disconnect();
     this.sectionObserver.disconnect();
     clearTimeout(this.researchCopyTimer);
@@ -978,6 +1022,26 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
     }
   }
 
+  // --- Profile hover, linked to the map ----------------------------------------------------
+
+  protected onChartPointerMove(event: PointerEvent): void {
+    const svg = event.currentTarget as SVGSVGElement;
+    const points = this.chartPoints();
+    const rect = svg.getBoundingClientRect();
+    if (points.length < 2 || rect.width === 0) {
+      return;
+    }
+    const x = ((event.clientX - rect.left) / rect.width) * this.chartLayout().width;
+    const point = interpolateChartPoint(points, x);
+    this.pointerHover.set(point);
+    this.routeHover.set({ lat: point.lat, lng: point.lng, source: 'profile' });
+  }
+
+  protected onChartPointerLeave(): void {
+    this.pointerHover.set(null);
+    this.routeHover.clear('profile');
+  }
+
   private updateChartLayout(): void {
     const wrap = this.chartContainer?.nativeElement;
     const svg = this.chartSvg?.nativeElement;
@@ -1038,6 +1102,8 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
       y: toY(sample.elevation),
       distanceKm: sample.distanceKm,
       elevation: sample.elevation,
+      lat: sample.lat,
+      lng: sample.lng,
     }));
 
     this.chartPoints.set(points);
@@ -1126,6 +1192,56 @@ export class RouteInfoPanelComponent implements AfterViewInit, OnDestroy {
       })),
     );
   }
+}
+
+/** The profile point at chart x, interpolated between the samples either side (clamped to the ends). */
+function interpolateChartPoint(points: ChartPoint[], x: number): ChartPoint {
+  if (x <= points[0].x) {
+    return points[0];
+  }
+  const last = points[points.length - 1];
+  if (x >= last.x) {
+    return last;
+  }
+  let lo = 0;
+  let hi = points.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (points[mid].x <= x) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  const a = points[lo];
+  const b = points[hi];
+  const t = b.x === a.x ? 0 : (x - a.x) / (b.x - a.x);
+  const mix = (from: number, to: number) => from + (to - from) * t;
+  return {
+    x,
+    y: mix(a.y, b.y),
+    distanceKm: mix(a.distanceKm, b.distanceKm),
+    elevation: mix(a.elevation, b.elevation),
+    lat: mix(a.lat, b.lat),
+    lng: mix(a.lng, b.lng),
+  };
+}
+
+/** The profile point closest to a map position (flat approximation, fine at hiking scale). */
+function nearestChartPoint(points: ChartPoint[], lat: number, lng: number): ChartPoint | null {
+  const lngScale = Math.cos((lat * Math.PI) / 180);
+  let best: ChartPoint | null = null;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (const point of points) {
+    const dLat = point.lat - lat;
+    const dLng = (point.lng - lng) * lngScale;
+    const distance = dLat * dLat + dLng * dLng;
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = point;
+    }
+  }
+  return best;
 }
 
 function profileRouteKey(route: SavedRoute): string {

@@ -1,4 +1,4 @@
-import * as L from 'leaflet';
+import L from 'leaflet';
 import type { Hut, HutResearch, HutType } from '../../models/hut.model';
 
 const HUT_COLORS: Record<HutType, { fill: string; stroke: string }> = {

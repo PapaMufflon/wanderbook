@@ -13,7 +13,9 @@ import {
   NgZone,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import * as L from 'leaflet';
+// Default import, not `* as L`: in the production bundle the namespace is a copy made before
+// markercluster adds L.markerClusterGroup to the real object.
+import L from 'leaflet';
 import 'leaflet.markercluster';
 import {
   Hut,
@@ -34,6 +36,7 @@ import { MeasureService } from '../../services/measure.service';
 import { SavedRoutesService } from '../../services/saved-routes.service';
 import { BookNavigationService } from '../../services/book-navigation.service';
 import { MapCommandsService } from '../../services/map-commands.service';
+import { RouteHoverService } from '../../services/route-hover.service';
 import { RoadsService } from '../../services/roads.service';
 import { MapBounds } from '../../models/road.model';
 import { midpoint } from '../../utils/geo.utils';
@@ -98,6 +101,8 @@ const ROUTE_WEIGHT_ZOOM_DETAIL = 14;
  * whole region and a moon on every saved route would clutter it. The selected route always shows them.
  */
 const OVERNIGHT_MARKER_MIN_ZOOM = 10;
+/** How close (px) the pointer must come to the open tour for its spot to show in the profile. */
+const ROUTE_HOVER_SNAP_PX = 24;
 /** px along the route between direction arrows; a route shorter than this on screen gets one, mid-way. */
 const ROUTE_ARROW_SPACING_PX = 260;
 /** A route shorter than this on screen gets no arrow: it would cover the whole line. */
@@ -224,6 +229,7 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
   protected readonly measure = inject(MeasureService);
   protected readonly savedRoutes = inject(SavedRoutesService);
   private readonly navigation = inject(BookNavigationService);
+  private readonly routeHover = inject(RouteHoverService);
   private readonly mapCommands = inject(MapCommandsService);
   /** The map tools panel (status, legend, huts toggle, research) is open; kept across reloads. */
   protected readonly toolsExpanded = signal(readToolsExpanded());
@@ -322,6 +328,10 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
   private measureLayer?: L.LayerGroup;
   /** Drawn lines of each saved route, to highlight one on hover without redrawing. */
   private savedRoutePolylines = new Map<string, Array<{ line: L.Polyline; weight: number }>>();
+  /** Dot on the open tour for the spot hovered in the altitude profile (or on the map). */
+  private routeHoverMarker?: L.CircleMarker;
+  /** The open tour's lines in world pixels at one zoom, to snap the pointer to them cheaply. */
+  private routeHoverTrack: { route: SavedRoute; zoom: number; lines: L.Point[][] } | null = null;
   /** Route the map last flew to; null while the overview shows. */
   private shownRouteId: string | null = null;
   /** Overview view before opening a route, shown again when going back to the map. */
@@ -337,10 +347,14 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
     this.updateMeasureLabelPositions();
   };
   private onMapMouseMove = (event: L.LeafletMouseEvent): void => {
+    this.updateRouteHoverFromMap(event.latlng);
     if (!this.measure.active()) {
       return;
     }
     this.measure.updateEnd(event.latlng.lat, event.latlng.lng);
+  };
+  private onMapMouseOut = (): void => {
+    this.routeHover.clear('map');
   };
   private onMapClick = (event: L.LeafletMouseEvent): void => {
     this.ngZone.run(() => {
@@ -399,6 +413,13 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
       this.measure.active();
       this.measure.pinned();
       this.syncMeasureLayers();
+    });
+
+    // Altitude profile <-> map: show the hovered spot of the open tour as a dot.
+    effect(() => {
+      const point = this.routeHover.point();
+      const show = point != null && this.hoverRoute() != null;
+      untracked(() => this.syncRouteHoverMarker(show ? point : null));
     });
 
     // Opening a route (sidebar, URL, map) flies to it; back to the map shows the old view.
@@ -517,6 +538,10 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
     this.map?.off('moveend', this.onMapMove);
     this.map?.off('zoomend', this.onMapMove);
     this.map?.off('mousemove', this.onMapMouseMove);
+    this.map?.off('mouseout', this.onMapMouseOut);
+    this.routeHover.clear('map');
+    this.routeHoverMarker = undefined;
+    this.routeHoverTrack = null;
     this.map?.off('click', this.onMapClick);
     this.clusterGroup?.clearLayers();
     this.unclusteredHutLayer?.clearLayers();
@@ -860,6 +885,81 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
     return this.savedRoutes.routes().find((route) => route.id === selectedId) ?? null;
   }
 
+  /** The tour in the detail view, when its profile and the map are linked (not while planning). */
+  private hoverRoute(): SavedRoute | null {
+    if (this.planner.planning()) {
+      return null;
+    }
+    return this.selectedRoute();
+  }
+
+  private syncRouteHoverMarker(point: { lat: number; lng: number } | null): void {
+    if (!this.map) {
+      return;
+    }
+    if (!point) {
+      this.routeHoverMarker?.remove();
+      return;
+    }
+    if (!this.routeHoverMarker) {
+      this.routeHoverMarker = L.circleMarker([point.lat, point.lng], {
+        pane: this.waypointPaneName,
+        radius: 7,
+        color: '#ffffff',
+        weight: 3,
+        fillColor: '#dc2626',
+        fillOpacity: 1,
+        interactive: false,
+      });
+    }
+    this.routeHoverMarker.setLatLng([point.lat, point.lng]);
+    if (!this.map.hasLayer(this.routeHoverMarker)) {
+      this.routeHoverMarker.addTo(this.map);
+    }
+  }
+
+  /** Pointer near the open tour's line: snap to it and share the spot with the altitude profile. */
+  private updateRouteHoverFromMap(latlng: L.LatLng): void {
+    const route = this.hoverRoute();
+    if (!this.map || !route || this.measure.active()) {
+      this.routeHover.clear('map');
+      return;
+    }
+    const zoom = this.map.getZoom();
+    if (this.routeHoverTrack?.route !== route || this.routeHoverTrack.zoom !== zoom) {
+      this.routeHoverTrack = {
+        route,
+        zoom,
+        lines: this.getRouteSegments(route)
+          .filter((segment) => segment.geometry.length >= 2)
+          .map((segment) =>
+            segment.geometry.map(([lat, lng]) => this.map!.project([lat, lng], zoom)),
+          ),
+      };
+    }
+
+    const pointer = this.map.project(latlng, zoom);
+    let best: L.Point | null = null;
+    let bestDistance = ROUTE_HOVER_SNAP_PX;
+    for (const line of this.routeHoverTrack.lines) {
+      for (let i = 1; i < line.length; i++) {
+        const closest = L.LineUtil.closestPointOnSegment(pointer, line[i - 1], line[i]);
+        const distance = closest.distanceTo(pointer);
+        if (distance < bestDistance) {
+          bestDistance = distance;
+          best = closest;
+        }
+      }
+    }
+
+    if (!best) {
+      this.routeHover.clear('map');
+      return;
+    }
+    const snapped = this.map.unproject(best, zoom);
+    this.routeHover.set({ lat: snapped.lat, lng: snapped.lng, source: 'map' });
+  }
+
   protected closeRouteInfo(): void {
     this.savedRoutes.selectRoute(null);
   }
@@ -1000,6 +1100,7 @@ export class HutMapComponent implements AfterViewInit, OnDestroy {
     this.map.on('move', () => this.updateMeasureLabelPositions());
     this.map.on('zoom', () => this.updateMeasureLabelPositions());
     this.map.on('mousemove', this.onMapMouseMove);
+    this.map.on('mouseout', this.onMapMouseOut);
     this.map.on('click', this.onMapClick);
   }
 

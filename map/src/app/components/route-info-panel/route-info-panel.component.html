@@ -29,6 +29,8 @@
         [attr.viewBox]="'0 0 ' + chartLayout().width + ' ' + chartLayout().height"
         role="img"
         [attr.aria-label]="chartAriaLabel()"
+        (pointermove)="onChartPointerMove($event)"
+        (pointerleave)="onChartPointerLeave()"
       >
         @for (tick of yTicks(); track tick.value) {
           <line
@@ -109,6 +111,27 @@
             [attr.cy]="point.y"
             r="4"
           />
+        }
+
+        @if (hover(); as hover) {
+          <g class="route-info-panel__hover" aria-hidden="true">
+            <line
+              class="route-info-panel__hover-guide"
+              [attr.x1]="hover.x"
+              [attr.x2]="hover.x"
+              [attr.y1]="chartLayout().padding.top"
+              [attr.y2]="chartLayout().height - chartLayout().padding.bottom"
+            />
+            <circle class="route-info-panel__hover-dot" [attr.cx]="hover.x" [attr.cy]="hover.y" r="5" />
+            <text
+              class="route-info-panel__hover-label"
+              [attr.x]="hover.x"
+              [attr.y]="chartLayout().padding.top - 6"
+              [attr.text-anchor]="hover.anchor"
+            >
+              {{ hover.label }}
+            </text>
+          </g>
         }
       </svg>
 

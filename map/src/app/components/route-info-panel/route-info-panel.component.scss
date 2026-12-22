@@ -162,6 +162,31 @@
   pointer-events: none;
 }
 
+.route-info-panel__hover {
+  pointer-events: none;
+}
+
+.route-info-panel__hover-guide {
+  stroke: #0f172a;
+  stroke-width: 1;
+  opacity: 0.5;
+}
+
+.route-info-panel__hover-dot {
+  fill: #dc2626;
+  stroke: #ffffff;
+  stroke-width: 2;
+}
+
+.route-info-panel__hover-label {
+  font-size: 10px;
+  font-weight: 600;
+  fill: #0f172a;
+  paint-order: stroke;
+  stroke: #ffffff;
+  stroke-width: 3px;
+}
+
 .route-info-panel__marker-guide {
   stroke-width: 1;
   stroke-dasharray: 3 3;
